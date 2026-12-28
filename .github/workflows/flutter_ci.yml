@@ -1,0 +1,37 @@
+name: Path Pals CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  analyze_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run unit, widget, solvability, and release compliance tests
+        run: flutter test -r expanded
+
+      - name: Run end-to-end integration test
+        run: flutter test integration_test/app_test.dart -d flutter-tester -r expanded
+
+      - name: Verify zero Android permissions
+        run: |
+          if grep -q "<uses-permission" android/app/src/main/AndroidManifest.xml; then
+            echo "Unexpected permission found in AndroidManifest.xml"
+            exit 1
+          fi

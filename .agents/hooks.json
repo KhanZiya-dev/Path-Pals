@@ -1,0 +1,11 @@
+{
+  "context-history-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ensure_history_updated.ps1",
+        "timeout": 10
+      }
+    ]
+  }
+}
