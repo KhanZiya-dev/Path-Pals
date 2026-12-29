@@ -25,7 +25,7 @@ class TileViewState {
   int get hashCode => Object.hash(tile, turns);
 }
 
-/// Immutable gameplay state for an active level session (PRD v1.1).
+/// Immutable gameplay state for an active level session (PRD v2.0).
 @immutable
 class GameSessionState {
   const GameSessionState({
@@ -56,9 +56,6 @@ class GameSessionState {
   /// UX 6.5: Hint button pulses after 2 failed attempts on a level.
   bool get shouldPulseHint => failedAttempts >= 2 && !isCompleted;
 
-  /// F11 & UX 6.5: After 3 hints, offer "Show solution".
-  bool get canShowSolution => hintsUsed >= 3 && !isCompleted;
-
   bool get isCompleted => lastWalk?.isSuccess ?? false;
 
   GameSessionState copyWith({
@@ -86,9 +83,8 @@ class GameSessionState {
   }
 }
 
-/// Pure controller managing tile taps, undo (F15), walk evaluation, resets,
-/// hints, and show-solution (F11), with per-tile [ValueNotifier]s so tapping
-/// a tile only rebuilds that single tile.
+/// Pure controller managing tile taps, undo (F15), walk evaluation, full resets,
+/// and v2.0 hints (hinted tiles stay rotatable and Undo never goes past a hint).
 class GameController extends ChangeNotifier {
   GameController(LevelData level)
       : _state = GameSessionState.forLevel(level),
@@ -96,8 +92,7 @@ class GameController extends ChangeNotifier {
         hintedPosNotifier = ValueNotifier<GridPos?>(null),
         isWalkingNotifier = ValueNotifier<bool>(false),
         isCompletedNotifier = ValueNotifier<bool>(false),
-        shouldPulseHintNotifier = ValueNotifier<bool>(false),
-        canShowSolutionNotifier = ValueNotifier<bool>(false) {
+        shouldPulseHintNotifier = ValueNotifier<bool>(false) {
     _rebuildTileNotifiers(level);
   }
 
@@ -105,8 +100,17 @@ class GameController extends ChangeNotifier {
   GameSessionState get state => _state;
 
   final List<LevelData> _undoStack = <LevelData>[];
+  final Map<GridPos, int> _hintedRotations = <GridPos, int>{};
   final Map<GridPos, ValueNotifier<TileViewState>> _tileNotifiers =
       <GridPos, ValueNotifier<TileViewState>>{};
+
+  /// Read-only map of hinted tile positions -> hinted target rotations.
+  Map<GridPos, int> get hintedRotations => Map.unmodifiable(_hintedRotations);
+
+  Map<String, int> get serializedHintedRotations => {
+        for (final entry in _hintedRotations.entries)
+          '${entry.key.row},${entry.key.col}': entry.value,
+      };
 
   /// Scoped UI notifiers so `GameScreen` avoids full-screen rebuilds on tile taps.
   final ValueNotifier<bool> canUndoNotifier;
@@ -114,7 +118,6 @@ class GameController extends ChangeNotifier {
   final ValueNotifier<bool> isWalkingNotifier;
   final ValueNotifier<bool> isCompletedNotifier;
   final ValueNotifier<bool> shouldPulseHintNotifier;
-  final ValueNotifier<bool> canShowSolutionNotifier;
 
   ValueNotifier<TileViewState> tileNotifierAt(GridPos pos) =>
       _tileNotifiers[pos]!;
@@ -164,7 +167,6 @@ class GameController extends ChangeNotifier {
     isWalkingNotifier.value = _state.isWalking;
     isCompletedNotifier.value = _state.isCompleted;
     shouldPulseHintNotifier.value = _state.shouldPulseHint;
-    canShowSolutionNotifier.value = _state.canShowSolution;
   }
 
   void _syncTilesShortest(LevelData previous, LevelData next) {
@@ -185,12 +187,21 @@ class GameController extends ChangeNotifier {
     }
   }
 
-  void loadLevel(LevelData level, {LevelData? resumedState}) {
+  void loadLevel(
+    LevelData level, {
+    LevelData? resumedState,
+    Map<GridPos, int>? hintedRotations,
+    int hintsUsed = 0,
+  }) {
     _undoStack.clear();
+    _hintedRotations
+      ..clear()
+      ..addAll(hintedRotations ?? const {});
     final active = resumedState ?? level;
     _state = GameSessionState(
       initialLevel: level,
       currentLevel: active,
+      hintsUsed: hintsUsed,
       canUndo: false,
     );
     _rebuildTileNotifiers(active);
@@ -318,12 +329,13 @@ class GameController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Restores the level grid back to its initial tile rotations using the
-  /// shortest angular path (never spinning 270°).
+  /// Restores every tile (including hinted tiles) back to its starting rotation
+  /// and clears the undo stack and saved hint markers.
   void resetGrid() {
     if (_state.isWalking) return;
     final previous = _state.currentLevel;
     final target = _state.initialLevel;
+    _hintedRotations.clear();
     _undoStack.clear();
     _state = _state.copyWith(
       currentLevel: target,
@@ -336,46 +348,47 @@ class GameController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Computes and highlights one tile rotation moving toward the solution (F11).
-  HintSuggestion? requestHint() {
+  /// Looks up the next hint suggestion without modifying board state or charging.
+  HintSuggestion? previewHint() {
     if (_state.isWalking || _state.isCompleted) return null;
-    final suggestion = PathFinder.findHint(_state.currentLevel);
-    if (suggestion == null) return null;
-    _state = _state.copyWith(
-      hintedTile: suggestion,
-      hintsUsed: _state.hintsUsed + 1,
-    );
-    _syncScopedNotifiers();
-    notifyListeners();
-    return suggestion;
+    return PathFinder.findHint(_state.currentLevel);
   }
 
-  /// Applies the level's stored 3-star solution rotations (F11 after 3 hints)
-  /// taking the shortest angular path per tile.
-  bool applySolution() {
-    if (_state.isWalking || _state.isCompleted) return false;
-    final level = _state.currentLevel;
-    LevelData? solved;
-    if (level.solution != null) {
-      final candidate = level.applySolution();
-      if (PathFinder.walk(candidate).isSuccess) {
-        solved = candidate;
-      }
-    }
-    solved ??= PathFinder.solveLevel(level).bestSolution;
-    if (solved == null) return false;
+  /// Applies [suggestion] directly without locking the tile:
+  /// - player can still rotate the hinted tile,
+  /// - Undo stack is cleared so Undo never goes back past a hint,
+  /// - Reset restores every tile (including hinted tiles) back to start.
+  void applyHint(HintSuggestion suggestion) {
+    if (_state.isWalking || _state.isCompleted) return;
+    final previous = _state.currentLevel;
+    if (!previous.inBounds(suggestion.position)) return;
+    final currentTile = previous.tileAt(suggestion.position);
+    if (!currentTile.isRotatable) return;
 
-    _undoStack.add(level);
-    _state = _state.copyWith(
-      currentLevel: solved,
-      clearLastWalk: true,
-      clearHint: true,
-      canUndo: true,
+    final nextLevel = previous.withTileAt(
+      suggestion.position,
+      currentTile.copyWith(rotation: suggestion.targetRotation),
     );
-    _syncTilesShortest(level, solved);
+    _hintedRotations[suggestion.position] = suggestion.targetRotation;
+    _undoStack.clear();
+    _state = _state.copyWith(
+      currentLevel: nextLevel,
+      clearLastWalk: true,
+      hintedTile: suggestion,
+      hintsUsed: _state.hintsUsed + 1,
+      canUndo: false,
+    );
+    _syncTilesShortest(previous, nextLevel);
     _syncScopedNotifiers();
     notifyListeners();
-    return true;
+  }
+
+  /// Convenience helper computing and applying a hint in one step.
+  HintSuggestion? requestHint() {
+    final suggestion = previewHint();
+    if (suggestion == null) return null;
+    applyHint(suggestion);
+    return suggestion;
   }
 
   @override
@@ -389,7 +402,6 @@ class GameController extends ChangeNotifier {
     isWalkingNotifier.dispose();
     isCompletedNotifier.dispose();
     shouldPulseHintNotifier.dispose();
-    canShowSolutionNotifier.dispose();
     super.dispose();
   }
 }

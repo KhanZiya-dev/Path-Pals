@@ -12,7 +12,20 @@ abstract final class AudioAssets {
   static const String winJingle = 'audio/win_jingle.wav';
   static const String failBoing = 'audio/fail_boing.wav';
   static const String failSplash = 'audio/fail_splash.wav';
+  static const String keyUnlock = 'audio/key_unlock.wav';
+  static const String chestShake = 'audio/chest_shake.wav';
+  static const String lidOpen = 'audio/lid_open.wav';
+  static const String coins = 'audio/coins.wav';
+  static const String trophy = 'audio/trophy.wav';
   static const String bgmLoop = 'audio/bgm_loop.wav';
+
+  static const List<String> rewardSfx = [
+    keyUnlock,
+    chestShake,
+    lidOpen,
+    coins,
+    trophy,
+  ];
 
   static const List<String> sfx = [
     tileTap,
@@ -21,6 +34,7 @@ abstract final class AudioAssets {
     winJingle,
     failBoing,
     failSplash,
+    ...rewardSfx,
   ];
 
   static const List<String> all = [
@@ -34,6 +48,7 @@ abstract final class AudioAssets {
 abstract class SoundBackend {
   Future<void> preload(List<String> assets);
   Future<void> playSfx(String asset, {double volume = 1.0});
+  Future<void> stopSfx(String asset);
   Future<bool> startMusic(String asset, {double volume = 0.25});
   Future<void> setMusicVolume(double volume);
   Future<void> pauseMusic();
@@ -46,6 +61,31 @@ abstract class SoundBackend {
 /// players (one per SFX asset) so rapid tile taps never stall on channel setup.
 class AudioPlayersBackend implements SoundBackend {
   AudioPlayersBackend() : _bgmPlayer = AudioPlayer();
+
+  /// Music keeps standard gain focus so phone calls/other media apps pause it cleanly.
+  static final AudioContext bgmAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      contentType: AndroidContentType.music,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.gain,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.ambient,
+    ),
+  );
+
+  /// SFX players request NO audio focus so taps/chimes/rewards never pause BGM
+  /// (Android defaults every AudioPlayer to AUDIOFOCUS_GAIN otherwise).
+  static final AudioContext sfxAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.none,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.ambient,
+    ),
+  );
 
   final Map<String, AudioPlayer> _sfxPlayers = <String, AudioPlayer>{};
   final Map<String, double> _lastSfxVolumes = <String, double>{};
@@ -60,11 +100,16 @@ class AudioPlayersBackend implements SoundBackend {
       // UX 6.8: Audio fails to load -> game continues silently.
     }
 
+    try {
+      await _bgmPlayer.setAudioContext(bgmAudioContext);
+    } catch (_) {}
+
     for (final asset in assets) {
       if (asset == AudioAssets.bgmLoop) continue;
       if (_sfxPlayers.containsKey(asset)) continue;
       try {
         final player = AudioPlayer();
+        await player.setAudioContext(sfxAudioContext);
         await player.setPlayerMode(PlayerMode.lowLatency);
         await player.setReleaseMode(ReleaseMode.stop);
         await player.setSourceAsset(asset);
@@ -80,6 +125,7 @@ class AudioPlayersBackend implements SoundBackend {
     if (existing != null) return existing;
     try {
       final player = AudioPlayer();
+      await player.setAudioContext(sfxAudioContext);
       await player.setPlayerMode(PlayerMode.lowLatency);
       await player.setReleaseMode(ReleaseMode.stop);
       await player.setSourceAsset(asset);
@@ -106,8 +152,19 @@ class AudioPlayersBackend implements SoundBackend {
   }
 
   @override
+  Future<void> stopSfx(String asset) async {
+    try {
+      final player = _sfxPlayers[asset];
+      if (player != null) {
+        await player.stop();
+      }
+    } catch (_) {}
+  }
+
+  @override
   Future<bool> startMusic(String asset, {double volume = 0.25}) async {
     try {
+      await _bgmPlayer.setAudioContext(bgmAudioContext);
       await _bgmPlayer.setReleaseMode(ReleaseMode.loop);
       await _bgmPlayer.setVolume(volume.clamp(0.0, 1.0));
       await _bgmPlayer.play(AssetSource(asset));
@@ -178,6 +235,9 @@ class NoopSoundBackend implements SoundBackend {
 
   @override
   Future<void> playSfx(String asset, {double volume = 1.0}) async {}
+
+  @override
+  Future<void> stopSfx(String asset) async {}
 
   @override
   Future<bool> startMusic(String asset, {double volume = 0.25}) async => true;
@@ -295,6 +355,7 @@ class AudioService {
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
         _isBackgrounded = true;
+        unawaited(stopRewardSfx());
         if (_musicPlaying) {
           _musicPlaying = false;
           await _backend.pauseMusic();
@@ -310,7 +371,7 @@ class AudioService {
   }
 
   void _playSfx(String asset, double baseVolume) {
-    if (!_soundOn || _volume <= 0.0) return;
+    if (!_soundOn || _volume <= 0.0 || _isBackgrounded) return;
     unawaited(
       _backend.playSfx(asset, volume: (baseVolume * _volume).clamp(0.0, 1.0)),
     );
@@ -323,6 +384,22 @@ class AudioService {
   void playWalkStep() => _playSfx(AudioAssets.walkStep, 0.65);
 
   void playSuccess() => _playSfx(AudioAssets.winJingle, 0.9);
+
+  void playKeyUnlock() => _playSfx(AudioAssets.keyUnlock, 0.9);
+
+  void playChestShake() => _playSfx(AudioAssets.chestShake, 0.85);
+
+  void playLidOpen() => _playSfx(AudioAssets.lidOpen, 0.9);
+
+  void playCoins() => _playSfx(AudioAssets.coins, 0.9);
+
+  void playTrophy() => _playSfx(AudioAssets.trophy, 0.9);
+
+  Future<void> stopRewardSfx() async {
+    for (final asset in AudioAssets.rewardSfx) {
+      await _backend.stopSfx(asset);
+    }
+  }
 
   void playFail({bool isSplash = false}) {
     final asset = isSplash ? AudioAssets.failSplash : AudioAssets.failBoing;

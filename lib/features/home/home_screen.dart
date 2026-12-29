@@ -15,6 +15,7 @@ import '../../core/widgets/cartoon_icon_button.dart';
 import '../../core/widgets/coin_chip.dart';
 import '../../core/widgets/jungle_background.dart';
 import '../../core/widgets/key_chip.dart';
+import '../../core/widgets/trophy_icon.dart';
 import '../../core/widgets/wood_banner.dart';
 import '../../data/models/animal_type.dart';
 import '../../data/repositories/progress_repository.dart';
@@ -95,7 +96,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
+                          CartoonIconButton(
+                            icon: Icons.emoji_events_rounded,
+                            tooltip: AppStrings.trophiesTitle,
+                            onPressed: () {
+                              audio.playTileTap();
+                              context.push(AppRoutes.trophies);
+                            },
+                          ),
+                          const SizedBox(width: 6),
                           CartoonIconButton(
                             icon: Icons.groups_rounded,
                             tooltip: AppStrings.friendsTitle,
@@ -131,6 +141,62 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           );
                         },
                       ),
+                      if (progress.overallTitle != null) ...[
+                        const SizedBox(height: 4),
+                        CartoonPressable(
+                          onTap: () {
+                            audio.playTileTap();
+                            context.push(AppRoutes.trophies);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: TrophyIcon.fillFor(progress.overallTitle),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: AppColors.outline,
+                                width: 2.5,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: AppColors.buttonShadow,
+                                  offset: Offset(0, 3),
+                                  blurRadius: 0,
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TrophyIcon(
+                                  size: 20,
+                                  tier: progress.overallTitle,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      progress.overallTitle!.title,
+                                      maxLines: 1,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.outline,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: AppSizes.spaceXs),
                       // Full-body Momo on left of winding sand path facing Banana on bottom-right
                       SizedBox(

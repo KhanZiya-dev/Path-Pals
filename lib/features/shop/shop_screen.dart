@@ -36,17 +36,161 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final who = _selected;
     if (who == null) return;
     final audio = ref.read(audioServiceProvider);
+    final progress = ref.read(progressProvider);
+    final isOwned = progress.ownedItems.contains(item.name);
+
+    if (!isOwned) {
+      if (progress.coins < item.price) {
+        audio.playFail(isSplash: false);
+        final shortfall = item.price - progress.coins;
+        await _showFlatDialog(
+          message: 'You need $shortfall more coins',
+          primaryLabel: AppStrings.goBackLabel,
+        );
+        return;
+      }
+
+      final confirmed = await _showConfirmBuyDialog(item.price);
+      if (!mounted || confirmed != true) return;
+    }
+
     final ok = await ref
         .read(progressProvider.notifier)
         .buyOrToggleOutfitItem(animal: who, item: item);
     if (!mounted) return;
     if (!ok) {
       audio.playFail(isSplash: false);
-      setState(() => _message = 'Play more levels to earn coins.');
+      final latestCoins = ref.read(progressProvider).coins;
+      final shortfall = (item.price - latestCoins).clamp(1, 999999);
+      await _showFlatDialog(
+        message: 'You need $shortfall more coins',
+        primaryLabel: AppStrings.goBackLabel,
+      );
       return;
     }
     audio.playStarCollect();
     setState(() => _message = 'Tap an item to wear it.');
+  }
+
+  Future<bool?> _showConfirmBuyDialog(int price) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: Container(
+          padding: const EdgeInsets.all(AppSizes.spaceMd),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.outline, width: 3),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.buttonShadow,
+                offset: Offset(0, 6),
+                blurRadius: 0,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Buy for $price coins?',
+                textAlign: TextAlign.center,
+                style:
+                    Theme.of(dialogContext).textTheme.headlineSmall?.copyWith(
+                          color: AppColors.outline,
+                        ),
+              ),
+              const SizedBox(height: AppSizes.spaceMd),
+              Row(
+                children: [
+                  Expanded(
+                    child: CartoonButton(
+                      label: 'No',
+                      backgroundColor: AppColors.surface,
+                      foregroundColor: AppColors.outline,
+                      expandWidth: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                    ),
+                  ),
+                  const SizedBox(width: AppSizes.spaceSm),
+                  Expanded(
+                    child: CartoonButton(
+                      label: 'Yes',
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.outline,
+                      expandWidth: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFlatDialog({
+    required String message,
+    required String primaryLabel,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: Container(
+          padding: const EdgeInsets.all(AppSizes.spaceMd),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.outline, width: 3),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.buttonShadow,
+                offset: Offset(0, 6),
+                blurRadius: 0,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style:
+                    Theme.of(dialogContext).textTheme.headlineSmall?.copyWith(
+                          color: AppColors.outline,
+                        ),
+              ),
+              const SizedBox(height: AppSizes.spaceMd),
+              CartoonButton(
+                label: primaryLabel,
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.outline,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  DressUpItem? _cheapestUnowned(Progress progress) {
+    DressUpItem? cheapest;
+    for (final item in DressUpItem.catalog) {
+      if (progress.ownedItems.contains(item.name)) continue;
+      if (cheapest == null || item.price < cheapest.price) {
+        cheapest = item;
+      }
+    }
+    return cheapest;
   }
 
   @override
@@ -55,18 +199,31 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final audio = ref.read(audioServiceProvider);
     final textTheme = Theme.of(context).textTheme;
 
-    return Scaffold(
-      backgroundColor: AppColors.skyBackground,
-      body: SafeArea(
-        child: _selected == null
-            ? _buildPicker(context, progress, audio, textTheme)
-            : _buildDressingRoom(
-                context,
-                progress,
-                audio,
-                textTheme,
-                _selected!,
-              ),
+    return PopScope(
+      canPop: _selected == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          audio.playTileTap();
+          return;
+        }
+        if (_selected != null) {
+          audio.playTileTap();
+          setState(() => _selected = null);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.skyBackground,
+        body: SafeArea(
+          child: _selected == null
+              ? _buildPicker(context, progress, audio, textTheme)
+              : _buildDressingRoom(
+                  context,
+                  progress,
+                  audio,
+                  textTheme,
+                  _selected!,
+                ),
+        ),
       ),
     );
   }
@@ -88,27 +245,43 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           ),
           child: Row(
             children: [
-              Expanded(
-                child: Text(
-                  'Who shall we dress?',
-                  style: textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.outline,
+              Tooltip(
+                message: AppStrings.backTooltip,
+                child: SizedBox(
+                  width: 84,
+                  child: CartoonButton(
+                    label: AppStrings.backTooltip,
+                    backgroundColor: AppColors.surface,
+                    foregroundColor: AppColors.outline,
+                    minHeight: 48,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    textStyle: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.outline,
+                    ),
+                    onPressed: () {
+                      audio.playTileTap();
+                      context.pop();
+                    },
                   ),
                 ),
               ),
-              CartoonButton(
-                label: AppStrings.backTooltip,
-                backgroundColor: AppColors.surface,
-                minHeight: 46,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
+              const SizedBox(width: AppSizes.spaceXs),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Who shall we dress?',
+                    style: textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.outline,
+                    ),
+                  ),
                 ),
-                onPressed: () {
-                  audio.playTileTap();
-                  context.pop();
-                },
               ),
             ],
           ),
@@ -149,7 +322,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final worn = progress.outfitFor(animal);
     return Column(
       children: [
-        // Exact Shop.dc.html header: Name on left + CoinChip on right
+        // Header: top-left Back + Name + CoinChip on right
         Padding(
           padding: const EdgeInsets.fromLTRB(
             AppSizes.spaceMd,
@@ -158,15 +331,46 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             0,
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _nameFor(animal),
-                style: textTheme.headlineLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.outline,
+              Tooltip(
+                message: AppStrings.backTooltip,
+                child: SizedBox(
+                  width: 84,
+                  child: CartoonButton(
+                    label: AppStrings.backTooltip,
+                    backgroundColor: AppColors.surface,
+                    foregroundColor: AppColors.outline,
+                    minHeight: 48,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    textStyle: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.outline,
+                    ),
+                    onPressed: () {
+                      audio.playTileTap();
+                      setState(() => _selected = null);
+                    },
+                  ),
                 ),
               ),
+              const SizedBox(width: AppSizes.spaceXs),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _nameFor(animal),
+                    style: textTheme.headlineLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.outline,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSizes.spaceXs),
               CoinChip(coins: progress.coins),
             ],
           ),
@@ -174,11 +378,21 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         // Big 180px animal floating directly on #BFE3F2 sky (no white box!)
         CartoonAnimal(
           animal: animal,
-          size: 168,
+          size: 148,
           mood: AnimalMood.idle,
           equippedItems: worn,
         ),
-        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSizes.spaceMd,
+            vertical: 4,
+          ),
+          child: _NextItemProgressBar(
+            coins: progress.coins,
+            nextItem: _cheapestUnowned(progress),
+          ),
+        ),
+        const SizedBox(height: 2),
         // Compact 2x3 grid of accessory preview + button cards matching Shop.dc.html
         Expanded(
           child: GridView.builder(
@@ -285,6 +499,77 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
                 setState(() => _selected = null);
               },
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NextItemProgressBar extends StatelessWidget {
+  const _NextItemProgressBar({
+    required this.coins,
+    required this.nextItem,
+  });
+
+  final int coins;
+  final DressUpItem? nextItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    if (nextItem == null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.outline, width: 2.5),
+        ),
+        child: Text(
+          'All items owned!',
+          textAlign: TextAlign.center,
+          style: textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: AppColors.outline,
+          ),
+        ),
+      );
+    }
+
+    final target = nextItem!;
+    final ratio = (coins / target.price).clamp(0.0, 1.0);
+    final label = coins >= target.price
+        ? 'Ready: ${target.name}!'
+        : '${target.name}: $coins / ${target.price}';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: AppColors.outline,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Container(
+          height: 14,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: AppColors.outline, width: 2.5),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: ratio,
+            child: const ColoredBox(color: AppColors.primary),
           ),
         ),
       ],

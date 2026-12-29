@@ -29,7 +29,7 @@ void main() {
       );
     });
 
-    test('tile openings rotate correctly for straight, corner, T, and cross', () {
+    test('tile openings rotate correctly for straight and corner', () {
       const straight = TileData(type: TileType.straight);
       expect(straight.openings, DirectionMask.north | DirectionMask.south);
       expect(
@@ -47,20 +47,6 @@ void main() {
         corner.rotatedClockwise().rotatedClockwise().openings,
         DirectionMask.south | DirectionMask.west,
       );
-
-      const tJunction = TileData(type: TileType.tJunction);
-      expect(
-        tJunction.openings,
-        DirectionMask.north | DirectionMask.east | DirectionMask.south,
-      );
-      expect(
-        tJunction.rotatedClockwise().openings,
-        DirectionMask.east | DirectionMask.south | DirectionMask.west,
-      );
-
-      const cross = TileData(type: TileType.cross);
-      expect(cross.openings, DirectionMask.all);
-      expect(cross.rotatedClockwise().openings, DirectionMask.all);
     });
 
     test('locked and fixed tiles do not rotate', () {
@@ -120,7 +106,7 @@ void main() {
   });
 
   group('PathFinder walk & animal rules', () {
-    test('Monkey succeeds on valid land route and earns 3 stars + 25 coins', () {
+    test('Monkey succeeds on valid land route and earns 3 stars + 100 coins', () {
       final level = LevelData.fromJson({
         'id': 1,
         'animal': 'monkey',
@@ -144,10 +130,10 @@ void main() {
         GridPos(2, 2),
       ]);
       expect(result.starsEarned, 3);
-      expect(result.coinsEarned, 25);
+      expect(result.coinsEarned, 100);
     });
 
-    test('milestone level 10 grants +20 bonus coins on completion', () {
+    test('level 10 no longer grants legacy +20 bonus coins in PathFinder.walk', () {
       final level = LevelData.fromJson({
         'id': 10,
         'animal': 'fish',
@@ -160,8 +146,8 @@ void main() {
       final walk = PathFinder.walk(level);
       expect(walk.outcome, WalkOutcome.success);
       expect(walk.starsEarned, 1);
-      expect(walk.bonusCoins, 20);
-      expect(walk.coinsEarned, 25);
+      expect(walk.bonusCoins, 0);
+      expect(walk.coinsEarned, 20);
     });
 
     test('Monkey is blocked when stepping onto water', () {
@@ -198,7 +184,7 @@ void main() {
       final successWalk = PathFinder.walk(validFish);
       expect(successWalk.outcome, WalkOutcome.success);
       expect(successWalk.starsEarned, 2);
-      expect(successWalk.coinsEarned, 10);
+      expect(successWalk.coinsEarned, 40);
 
       final invalidFish = LevelData.fromJson({
         'id': 7,
@@ -231,24 +217,7 @@ void main() {
       final result = PathFinder.walk(level);
       expect(result.outcome, WalkOutcome.success);
       expect(result.starsEarned, 3);
-      expect(result.coinsEarned, 25);
-    });
-
-    test('milestone level 10 grants +20 bonus coins on completion', () {
-      final level = LevelData.fromJson({
-        'id': 10,
-        'animal': 'fish',
-        'rows': 1,
-        'cols': 3,
-        'tiles': [
-          ['start:0', 'water:1*', 'goal:3'],
-        ],
-      });
-      final walk = PathFinder.walk(level);
-      expect(walk.outcome, WalkOutcome.success);
-      expect(walk.starsEarned, 1);
-      expect(walk.bonusCoins, 20);
-      expect(walk.coinsEarned, 25);
+      expect(result.coinsEarned, 100);
     });
 
     test('reports broken, rock-blocked, and lion-hazard failures accurately', () {
@@ -297,53 +266,48 @@ void main() {
       expect(lion.failAt, const GridPos(0, 2));
     });
 
-    test('multi-route puzzle picks path collecting most stars and handles large cross grids', () {
-      // Route A (short): (0,0)->(0,1)->(1,1)*->(2,1)->(2,2) earns 1 star.
-      // Route B (detour): (0,0)->(0,1)->(0,2)*->(1,2)*->(1,1)*->(2,1)->(2,2) earns 3 stars.
-      final multiRoute3Star = LevelData.fromJson({
+    test('single-route corner switch supports both easy route and 3-star detour', () {
+      // Only straight and corner tiles: rotating the corner switch at (1,1)
+      // routes Fish either on the easy 0-star branch or the 3-star detour.
+      final easyRoute = LevelData.fromJson({
         'id': 9,
         'animal': 'fish',
         'rows': 3,
-        'cols': 3,
+        'cols': 4,
         'tiles': [
-          ['start:0', 'water_tJunction:1', 'water_corner:2*'],
-          ['empty:0', 'water_tJunction:0*', 'water_corner:3*'],
-          ['empty:0', 'water_corner:0', 'goal:3'],
+          ['empty:0', 'water_corner:1', 'water_corner:2', 'water_corner:2*'],
+          ['goal:1', 'water_corner:3', 'start:3', 'water_straight:0'],
+          ['empty:0', 'water_corner:3*', 'water_straight:1', 'water_corner:3*'],
         ],
       });
-      final walk = PathFinder.walk(multiRoute3Star);
-      expect(walk.outcome, WalkOutcome.success);
-      expect(walk.starsEarned, 3);
+      final easyWalk = PathFinder.walk(easyRoute);
+      expect(easyWalk.outcome, WalkOutcome.success);
+      expect(easyWalk.starsEarned, 0); // only stars actually collected on route
 
-      // 5x5 grid full of crosses should finish rapidly without timing out.
-      final allCrosses = LevelData.fromJson({
-        'id': 99,
-        'animal': 'monkey',
-        'rows': 5,
-        'cols': 5,
-        'tiles': [
-          ['start:0', 'cross:0', 'cross:0', 'cross:0', 'cross:0'],
-          ['cross:0', 'cross:0', 'cross:0', 'cross:0', 'cross:0'],
-          ['cross:0', 'cross:0', 'cross:0', 'cross:0', 'cross:0'],
-          ['cross:0', 'cross:0', 'cross:0', 'cross:0', 'cross:0'],
-          ['cross:0', 'cross:0', 'cross:0', 'cross:0', 'goal:0'],
-        ],
-      });
-      expect(PathFinder.walk(allCrosses).outcome, WalkOutcome.success);
+      // Switch (0,2) -> E|S (rot 1), (1,1) -> S|W (rot 2), (2,1) -> N|E (rot 0), (2,3) -> N|W (rot 3)
+      final starRoute = easyRoute.withRotations(const [
+        [0, 1, 1, 2],
+        [1, 2, 3, 0],
+        [0, 0, 1, 3],
+      ]);
+      final starWalk = PathFinder.walk(starRoute);
+      expect(starWalk.outcome, WalkOutcome.success);
+      expect(starWalk.starsEarned, 3);
     });
   });
 
   group('Star & coin formulas', () {
-    test('follows minimum 1 star and 3-star +10 coin bonus', () {
+    test('counts only collected stars (no minimum 1) and awards 3-star +40 coin bonus', () {
       expect(PathFinder.computeStars(completed: false, collectedOnPath: 3), 0);
-      expect(PathFinder.computeStars(completed: true, collectedOnPath: 0), 1);
+      expect(PathFinder.computeStars(completed: true, collectedOnPath: 0), 0);
+      expect(PathFinder.computeStars(completed: true, collectedOnPath: 1), 1);
       expect(PathFinder.computeStars(completed: true, collectedOnPath: 2), 2);
       expect(PathFinder.computeStars(completed: true, collectedOnPath: 5), 3);
 
       expect(PathFinder.computeCoins(0), 0);
-      expect(PathFinder.computeCoins(1), 5);
-      expect(PathFinder.computeCoins(2), 10);
-      expect(PathFinder.computeCoins(3), 25);
+      expect(PathFinder.computeCoins(1), 20);
+      expect(PathFinder.computeCoins(2), 40);
+      expect(PathFinder.computeCoins(3), 100);
     });
   });
 
@@ -438,30 +402,34 @@ void main() {
       expect(controller.state.failedAttempts, 2);
       expect(controller.state.shouldPulseHint, isTrue);
 
-      // 3 hints unlock Show solution (F11 & UX 6.5).
-      for (var i = 0; i < 3; i++) {
-        final hint = controller.requestHint();
-        expect(hint?.position, const GridPos(0, 1));
-      }
-      expect(controller.state.hintsUsed, 3);
-      expect(controller.state.canShowSolution, isTrue);
+      // Request hint applies rotation to (0, 1) directly, stays rotatable, and clears Undo past hint.
+      final hint = controller.requestHint();
+      expect(hint?.position, const GridPos(0, 1));
+      expect(controller.state.hintsUsed, 1);
       expect(controller.state.hintedTile?.position, const GridPos(0, 1));
+      expect(controller.state.currentLevel.tileAt(const GridPos(0, 1)).rotation, 1);
+      expect(controller.state.canUndo, isFalse);
 
-      // Tap rotates (0, 1) to E|W and clears hint; Undo restores it (F15).
+      // No-op hint when already solved does not increment hintsUsed.
+      expect(controller.requestHint(), isNull);
+      expect(controller.state.hintsUsed, 1);
+
+      // Player can still rotate the hinted tile; Undo restores hinted rotation, not initial.
       expect(controller.tapTile(const GridPos(0, 1)), isTrue);
       expect(controller.state.hintedTile, isNull);
       expect(controller.state.canUndo, isTrue);
       expect(controller.undoLastRotation(), isTrue);
-      expect(controller.state.currentLevel, level);
+      expect(controller.state.currentLevel.tileAt(const GridPos(0, 1)).rotation, 1);
 
-      // Apply solution solves it cleanly.
-      expect(controller.applySolution(), isTrue);
+      // Walk succeeds with the hinted solution.
       expect(controller.startWalk().isSuccess, isTrue);
       controller.finishWalk();
       expect(controller.state.isCompleted, isTrue);
 
+      // Reset restores EVERY tile (including hinted tile) back to starting rotation (0).
       controller.resetGrid();
-      expect(controller.state.currentLevel, level);
+      expect(controller.state.currentLevel.tileAt(const GridPos(0, 1)).rotation, 0);
+      expect(controller.hintedRotations, isEmpty);
       expect(controller.state.isCompleted, isFalse);
     });
 

@@ -80,11 +80,10 @@ void main() {
     }
     expect(find.text('Level 1'), findsOneWidget);
 
-    // 4. Rotate Level 1 3-star solution tiles: (0,1) x1, (0,2) x3, (2,1) x1.
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_1')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
+    // 4. Rotate v2.0 Level 1 3-star solution tiles: (1,3) x1, (2,3) x1, (2,2) x1, (2,1) x1.
+    await tester.tap(find.byKey(const ValueKey('tile_1_1_3')));
+    await tester.tap(find.byKey(const ValueKey('tile_1_2_3')));
+    await tester.tap(find.byKey(const ValueKey('tile_1_2_2')));
     await tester.tap(find.byKey(const ValueKey('tile_1_2_1')));
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -96,12 +95,12 @@ void main() {
     }
     expect(find.text(AppStrings.winTitle), findsOneWidget);
 
-    // Verify Level 2 unlocked and 3-star rewards persisted (25 coins, 1 key).
+    // Verify Level 2 unlocked and 3-star rewards persisted (100 coins, 0 keys on non-key L1).
     final progress = container.read(progressProvider);
     expect(progress.highestUnlocked, 2);
     expect(progress.starsForLevel(1), 3);
-    expect(progress.coins, 25);
-    expect(progress.keys, 1);
+    expect(progress.coins, 100);
+    expect(progress.keys, 0);
 
     // 6. Tap Next to advance to Level 2, then return to Level Select.
     await tester.tap(find.text(AppStrings.nextLevelLabel));
@@ -123,7 +122,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(AppStrings.worldJungle), findsOneWidget);
     expect(
-      find.descendant(of: find.byType(CoinChip), matching: find.text('25')),
+      find.descendant(of: find.byType(CoinChip), matching: find.text('100')),
       findsOneWidget,
     );
     final level1Tile = tester.widget<LevelTileCard>(

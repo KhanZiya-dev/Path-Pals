@@ -2,9 +2,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/models/animal_type.dart';
 import '../../data/models/tile_data.dart';
+import '../../data/models/world_info.dart';
 import 'cartoon_animal.dart';
 
-/// Asset paths and preloader for all 48 SVGs bundled from `path_pals_assets.zip`.
+/// Asset paths and preloader for all 54 active SVGs bundled from `path_pals_assets.zip`
+/// (unused T-junction and cross tile SVGs removed in v2.0; 6 chest + 4 trophy SVGs added).
 abstract final class SvgAssets {
   // Characters (12)
   static const String momoIdle = 'assets/images/characters/momo_idle.svg';
@@ -30,19 +32,35 @@ abstract final class SvgAssets {
   static const String starEmpty = 'assets/images/items/star_empty.svg';
   static const String starFull = 'assets/images/items/star_full.svg';
 
-  // Tiles (10)
+  // Tiles (6 active in v2.0: no T-junction or cross)
   static const String tileStraight = 'assets/images/tiles/straight.svg';
   static const String tileCorner = 'assets/images/tiles/corner.svg';
-  static const String tileTJunction = 'assets/images/tiles/t_junction.svg';
-  static const String tileCross = 'assets/images/tiles/cross.svg';
   static const String tileEmpty = 'assets/images/tiles/empty.svg';
   static const String tileRock = 'assets/images/tiles/rock.svg';
   static const String tileWaterStraight =
       'assets/images/tiles/water_straight.svg';
   static const String tileWaterCorner = 'assets/images/tiles/water_corner.svg';
-  static const String tileWaterTJunction =
-      'assets/images/tiles/water_t_junction.svg';
-  static const String tileWaterCross = 'assets/images/tiles/water_cross.svg';
+
+  // Treasure chest (6, shared viewBox "76 228 238 370")
+  static const String chestBase = 'assets/images/chest/chest_base.svg';
+  static const String chestLid = 'assets/images/chest/chest_lid.svg';
+  static const String chestOpenBack = 'assets/images/chest/chest_open_back.svg';
+  static const String padlockBody = 'assets/images/chest/padlock_body.svg';
+  static const String padlockShackle = 'assets/images/chest/padlock_shackle.svg';
+  static const String lockKey = 'assets/images/chest/lock_key.svg';
+
+  // Trophies (4, shared viewBox "0 0 100 120")
+  static const String trophyGold = 'assets/images/trophies/gold.svg';
+  static const String trophySilver = 'assets/images/trophies/silver.svg';
+  static const String trophyBronze = 'assets/images/trophies/bronze.svg';
+  static const String trophyEmpty = 'assets/images/trophies/empty.svg';
+
+  static String trophyPath(TrophyTier? tier) => switch (tier) {
+        TrophyTier.gold => trophyGold,
+        TrophyTier.silver => trophySilver,
+        TrophyTier.bronze => trophyBronze,
+        null => trophyEmpty,
+      };
 
   static String characterFolder(AnimalType animal) => switch (animal) {
         AnimalType.monkey => 'momo',
@@ -100,8 +118,6 @@ abstract final class SvgAssets {
       return switch (tile.type) {
         TileType.straight || TileType.water => tileWaterStraight,
         TileType.corner => tileWaterCorner,
-        TileType.tJunction => tileWaterTJunction,
-        TileType.cross => tileWaterCross,
         _ => tileWaterStraight,
       };
     }
@@ -109,8 +125,6 @@ abstract final class SvgAssets {
     return switch (tile.type) {
       TileType.straight => tileStraight,
       TileType.corner => tileCorner,
-      TileType.tJunction => tileTJunction,
-      TileType.cross => tileCross,
       _ => tileEmpty,
     };
   }
@@ -124,7 +138,7 @@ abstract final class SvgAssets {
     'Flower',
   ];
 
-  /// All 48 bundled SVG paths for startup preloading.
+  /// All 54 bundled active SVG paths for startup preloading.
   static List<String> get all => [
         momoIdle,
         momoHappy,
@@ -148,14 +162,20 @@ abstract final class SvgAssets {
         starFull,
         tileStraight,
         tileCorner,
-        tileTJunction,
-        tileCross,
         tileEmpty,
         tileRock,
         tileWaterStraight,
         tileWaterCorner,
-        tileWaterTJunction,
-        tileWaterCross,
+        chestBase,
+        chestLid,
+        chestOpenBack,
+        padlockBody,
+        padlockShackle,
+        lockKey,
+        trophyGold,
+        trophySilver,
+        trophyBronze,
+        trophyEmpty,
         for (final animal in AnimalType.values)
           for (final name in accessoryNames) accessoryPath(animal, name),
       ];

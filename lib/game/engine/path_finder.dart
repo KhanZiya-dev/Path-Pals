@@ -91,8 +91,6 @@ class SolveResult {
 
 /// Pure Dart game engine: bitmask path walker, scoring, path-based solver, and hints.
 abstract final class PathFinder {
-  static const int _maxSimplePathSteps = 6000;
-
   /// Evaluates the current [level] from Start and returns the ordered walk path
   /// plus outcome (`success`, `broken`, `blocked`, `hazard`) and star rewards.
   static WalkResult walk(LevelData level) {
@@ -107,9 +105,9 @@ abstract final class PathFinder {
       );
     }
 
-    final bestPathToGoal = _findBestPathToGoal(level, startPos, goalPos);
-    if (bestPathToGoal != null) {
-      final starPositions = _collectStarPositions(level, bestPathToGoal);
+    final pathToGoal = _followSingleRoute(level, startPos, goalPos);
+    if (pathToGoal != null) {
+      final starPositions = _collectStarPositions(level, pathToGoal);
       final stars = computeStars(
         completed: true,
         collectedOnPath: starPositions.length,
@@ -117,7 +115,7 @@ abstract final class PathFinder {
       final bonus = milestoneBonusCoins(level.id);
       final coins = computeCoins(stars) + bonus;
       return WalkResult(
-        path: bestPathToGoal,
+        path: pathToGoal,
         collectedStarPositions: starPositions,
         outcome: WalkOutcome.success,
         failReason: FailReason.none,
@@ -130,28 +128,41 @@ abstract final class PathFinder {
     return _findFailureWalk(level, startPos);
   }
 
-  /// Star rules (Game Design 3.4):
-  /// 1 to 3 stars based on stars on walked path, minimum 1 on completion.
+  /// Star rules: stars earned equal ONLY the stars actually collected on the
+  /// walked route (`0..3`), never inflated to a minimum of 1.
   static int computeStars({
     required bool completed,
     required int collectedOnPath,
   }) {
     if (!completed) return 0;
-    return math.max(1, math.min(3, collectedOnPath));
+    return collectedOnPath.clamp(0, 3);
   }
 
-  /// Coin rules (Game Design 3.4):
-  /// Coins come only from stars: `stars * 5`, plus a 10-coin bonus for 3 stars.
-  static int computeCoins(int stars) {
-    if (stars <= 0) return 0;
-    return stars * 5 + (stars == 3 ? 10 : 0);
+  /// Coin rules (PRD 3.10):
+  /// - 20 coins per new star on a level.
+  /// - +40 bonus coins on achieving 3 stars on a level for the first time.
+  /// - 0 coins for replays with no new stars.
+  static int computeNewStarCoins({
+    required int previousBestStars,
+    required int starsEarned,
+  }) {
+    final prev = previousBestStars.clamp(0, 3);
+    final earned = starsEarned.clamp(0, 3);
+    if (earned <= prev) return 0;
+    final newStars = earned - prev;
+    final threeStarBonus = (prev < 3 && earned == 3) ? 40 : 0;
+    return newStars * 20 + threeStarBonus;
   }
 
-  /// Bonus coins awarded on every 10th milestone level (Game Design 3.5).
-  static int milestoneBonusCoins(int levelId) {
-    if (levelId > 0 && levelId % 10 == 0) return 20;
-    return 0;
-  }
+  /// First-time star coins for a fresh level (`0` previous best stars).
+  static int computeCoins(int stars) => computeNewStarCoins(
+        previousBestStars: 0,
+        starsEarned: stars,
+      );
+
+  /// Deprecated old v1.1 +20 milestone bonus (Master Levels now grant 500 once
+  /// via `ProgressNotifier.completeLevel`).
+  static int milestoneBonusCoins(int levelId) => 0;
 
   /// Solves [level] by enumerating compatible simple paths from Start to Goal
   /// (TRD 4.7), returning both the 3-star solution and the <3-star shortcut.
@@ -198,14 +209,79 @@ abstract final class PathFinder {
     );
   }
 
-  /// Returns one tile rotation hint moving [level] toward its stored [LevelData.solution]
-  /// (TRD 4.5), falling back to the path-based solver when no solution is stored.
+  /// Returns one tile rotation hint per PRD 3.8:
+  /// - Returns `null` if the board is already solved (no-op hints are never used/charged).
+  /// - When both `easySolution` and `starSolution` are stored, picks a tile on
+  ///   `starSolution` if more current rotatable tiles on the star route match it,
+  ///   otherwise picks a tile on `easySolution`.
   static HintSuggestion? findHint(LevelData level) {
     final startPos = level.findFirst(TileType.start);
     final goalPos = level.findFirst(TileType.goal);
     if (startPos == null || goalPos == null) return null;
 
     if (walk(level).isSuccess) return null;
+
+    if (level.easySolution != null && level.starSolution != null) {
+      final starSolved = level.applyStarSolution();
+      final easySolved = level.applyEasySolution();
+      final starWalk = walk(starSolved);
+      final easyWalk = walk(easySolved);
+
+      int countMatchesOnRoute(List<GridPos> route, LevelData targetLevel) {
+        var matches = 0;
+        for (final pos in route) {
+          final current = level.tileAt(pos);
+          if (!current.isRotatable) continue;
+          if (current.openings == targetLevel.tileAt(pos).openings) {
+            matches++;
+          }
+        }
+        return matches;
+      }
+
+      HintSuggestion? firstMismatchOnRoute(
+        List<GridPos> route,
+        LevelData targetLevel,
+      ) {
+        for (final pos in route) {
+          final current = level.tileAt(pos);
+          final target = targetLevel.tileAt(pos);
+          if (current.isRotatable && current.openings != target.openings) {
+            final delta = (target.rotation - current.rotation + 4) % 4;
+            return HintSuggestion(
+              position: pos,
+              targetRotation: target.rotation,
+              rotationsNeeded: delta == 0 ? 1 : delta,
+            );
+          }
+        }
+        return null;
+      }
+
+      final starMatches =
+          starWalk.isSuccess ? countMatchesOnRoute(starWalk.path, starSolved) : -1;
+      final easyMatches =
+          easyWalk.isSuccess ? countMatchesOnRoute(easyWalk.path, easySolved) : -1;
+
+      final preferStar = starMatches > easyMatches;
+      final primary = preferStar
+          ? (starWalk.isSuccess
+              ? firstMismatchOnRoute(starWalk.path, starSolved)
+              : null)
+          : (easyWalk.isSuccess
+              ? firstMismatchOnRoute(easyWalk.path, easySolved)
+              : null);
+      if (primary != null) return primary;
+
+      final secondary = preferStar
+          ? (easyWalk.isSuccess
+              ? firstMismatchOnRoute(easyWalk.path, easySolved)
+              : null)
+          : (starWalk.isSuccess
+              ? firstMismatchOnRoute(starWalk.path, starSolved)
+              : null);
+      if (secondary != null) return secondary;
+    }
 
     if (level.solution != null) {
       final solved = level.applySolution();
@@ -274,8 +350,6 @@ abstract final class PathFinder {
       TileType.empty || TileType.rock || TileType.lion => false,
       TileType.straight ||
       TileType.corner ||
-      TileType.tJunction ||
-      TileType.cross ||
       TileType.water =>
         tile.isWater ? animal.canWalkWater : animal.canWalkLand,
     };
@@ -294,94 +368,41 @@ abstract final class PathFinder {
     return count;
   }
 
-  static List<GridPos>? _findBestPathToGoal(
+  /// O(path) deterministic walker for straight+corner-only v2.0 levels where
+  /// at most one connected route can leave Start at a time (spec 3.2 & 4.6).
+  static List<GridPos>? _followSingleRoute(
     LevelData level,
     GridPos startPos,
     GridPos goalPos,
   ) {
-    List<GridPos>? bestPath;
-    var bestStars = -1;
-    var expansions = 0;
-    var truncated = false;
-
+    final path = <GridPos>[startPos];
     final visited = <GridPos>{startPos};
-    final currentPath = <GridPos>[startPos];
+    var curr = startPos;
+    int? cameFromDir;
 
-    void dfs(GridPos curr, int starCount) {
-      if (truncated) return;
-      expansions++;
-      if (expansions > _maxSimplePathSteps) {
-        truncated = true;
-        return;
-      }
-
-      if (curr == goalPos) {
-        final isBetterStars = starCount > bestStars;
-        final isShorterTie = starCount == bestStars &&
-            (bestPath == null || currentPath.length < bestPath!.length);
-        if (isBetterStars || isShorterTie) {
-          bestStars = starCount;
-          bestPath = List<GridPos>.from(currentPath);
-        }
-        return;
-      }
-
+    while (true) {
       final currTile = level.tileAt(curr);
+      int? nextDir;
       for (final dir in DirectionMask.cardinalDirections) {
-        if ((currTile.openings & dir) == 0) continue;
-        final next = curr.move(dir);
-        if (!level.inBounds(next) || visited.contains(next)) continue;
-
-        final nextTile = level.tileAt(next);
-        if (!canAnimalEnter(level.animal, nextTile)) continue;
-        if ((nextTile.openings & DirectionMask.opposite(dir)) == 0) continue;
-
-        visited.add(next);
-        currentPath.add(next);
-        dfs(next, starCount + (nextTile.hasStar ? 1 : 0));
-        currentPath.removeLast();
-        visited.remove(next);
+        if ((currTile.openings & dir) == 0 || dir == cameFromDir) continue;
+        if (nextDir != null) return null; // Unexpected branching
+        nextDir = dir;
       }
+      if (nextDir == null) return null;
+
+      final next = curr.move(nextDir);
+      if (!level.inBounds(next) || visited.contains(next)) return null;
+      final nextTile = level.tileAt(next);
+      if (!canAnimalEnter(level.animal, nextTile)) return null;
+      final opposite = DirectionMask.opposite(nextDir);
+      if ((nextTile.openings & opposite) == 0) return null;
+
+      visited.add(next);
+      path.add(next);
+      if (next == goalPos) return path;
+      curr = next;
+      cameFromDir = opposite;
     }
-
-    final startTile = level.tileAt(startPos);
-    dfs(startPos, startTile.hasStar ? 1 : 0);
-    if (bestPath != null) return bestPath;
-
-    if (truncated) {
-      return _bfsToGoal(level, startPos, goalPos);
-    }
-    return null;
-  }
-
-  static List<GridPos>? _bfsToGoal(
-    LevelData level,
-    GridPos startPos,
-    GridPos goalPos,
-  ) {
-    final queue = Queue<GridPos>()..add(startPos);
-    final parents = <GridPos, GridPos?>{startPos: null};
-
-    while (queue.isNotEmpty) {
-      final curr = queue.removeFirst();
-      if (curr == goalPos) {
-        return _reconstructPath(parents, goalPos);
-      }
-      final currTile = level.tileAt(curr);
-      for (final dir in DirectionMask.cardinalDirections) {
-        if ((currTile.openings & dir) == 0) continue;
-        final next = curr.move(dir);
-        if (!level.inBounds(next) || parents.containsKey(next)) continue;
-
-        final nextTile = level.tileAt(next);
-        if (!canAnimalEnter(level.animal, nextTile)) continue;
-        if ((nextTile.openings & DirectionMask.opposite(dir)) == 0) continue;
-
-        parents[next] = curr;
-        queue.add(next);
-      }
-    }
-    return null;
   }
 
   static WalkResult _findFailureWalk(LevelData level, GridPos startPos) {
@@ -670,7 +691,8 @@ abstract final class PathFinder {
           rows: rows,
           cols: cols,
           grid: builtGrid,
-          solution: level.solution,
+          easySolution: level.easySolution,
+          starSolution: level.starSolution,
         );
         final actualWalk = walk(candidateLevel);
         if (!actualWalk.isSuccess) return;

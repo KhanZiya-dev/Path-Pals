@@ -38,8 +38,6 @@ void main() {
     final cases = <(String path, TileData tile)>[
       (SvgAssets.tileStraight, const TileData(type: TileType.straight)),
       (SvgAssets.tileCorner, const TileData(type: TileType.corner)),
-      (SvgAssets.tileTJunction, const TileData(type: TileType.tJunction)),
-      (SvgAssets.tileCross, const TileData(type: TileType.cross)),
       (SvgAssets.tileEmpty, const TileData(type: TileType.empty)),
       (SvgAssets.tileRock, const TileData(type: TileType.rock)),
       (
@@ -49,14 +47,6 @@ void main() {
       (
         SvgAssets.tileWaterCorner,
         const TileData(type: TileType.corner, isWater: true),
-      ),
-      (
-        SvgAssets.tileWaterTJunction,
-        const TileData(type: TileType.tJunction, isWater: true),
-      ),
-      (
-        SvgAssets.tileWaterCross,
-        const TileData(type: TileType.cross, isWater: true),
       ),
     ];
 

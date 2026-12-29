@@ -22,58 +22,65 @@ class FriendsScreen extends ConsumerWidget {
     final audio = ref.read(audioServiceProvider);
     final textTheme = Theme.of(context).textTheme;
 
-    return Scaffold(
-      backgroundColor: AppColors.skyBackground,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSizes.spaceMd,
-                AppSizes.spaceSm,
-                AppSizes.spaceMd,
-                AppSizes.spaceSm,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        AppStrings.friendsTitle,
-                        style: textTheme.displaySmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.outline,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) audio.playTileTap();
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.skyBackground,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSizes.spaceMd,
+                  AppSizes.spaceSm,
+                  AppSizes.spaceMd,
+                  AppSizes.spaceSm,
+                ),
+                child: Row(
+                  children: [
+                    Tooltip(
+                      message: AppStrings.backTooltip,
+                      child: SizedBox(
+                        width: 84,
+                        child: CartoonButton(
+                          label: AppStrings.backTooltip,
+                          backgroundColor: AppColors.surface,
+                          foregroundColor: AppColors.outline,
+                          minHeight: 48,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          textStyle: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.outline,
+                          ),
+                          onPressed: () {
+                            audio.playTileTap();
+                            context.pop();
+                          },
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: AppSizes.spaceXs),
-                  SizedBox(
-                    width: 84,
-                    child: CartoonButton(
-                      label: AppStrings.backTooltip,
-                      backgroundColor: AppColors.surface,
-                      foregroundColor: AppColors.outline,
-                      minHeight: 48,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
+                    const SizedBox(width: AppSizes.spaceXs),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          AppStrings.friendsTitle,
+                          style: textTheme.displaySmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.outline,
+                          ),
+                        ),
                       ),
-                      textStyle: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.outline,
-                      ),
-                      onPressed: () {
-                        audio.playTileTap();
-                        context.pop();
-                      },
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(
@@ -131,6 +138,7 @@ class FriendsScreen extends ConsumerWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

@@ -82,7 +82,96 @@ void main() {
     expect(tester.widget<TileWidget>(tileFinder).tile.rotation, beforeRot);
   });
 
-  testWidgets('Failed walk shows TryAgainDialog, hints are free, and 3 hints offer Show solution', (
+  testWidgets('Reset asks confirmation; Cancel keeps edits and OK resets all tiles including hints', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          audioServiceProvider.overrideWithValue(
+            AudioService(backend: NoopSoundBackend()),
+          ),
+          initialProgressProvider.overrideWithValue(Progress()),
+        ],
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.3),
+            ),
+            child: child!,
+          ),
+          home: const GameScreen(levelId: 1),
+        ),
+      ),
+    );
+    await pumpUntilLevelLoaded(tester);
+
+    final startRot01 = tester
+        .widget<TileWidget>(find.byKey(const ValueKey('tile_1_0_1')))
+        .tile
+        .rotation;
+    final startRot13 = tester
+        .widget<TileWidget>(find.byKey(const ValueKey('tile_1_1_3')))
+        .tile
+        .rotation;
+
+    // Make a manual rotation and apply a hint (which rotates a tile).
+    await tester.tap(find.byKey(const ValueKey('tile_1_0_1')));
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.tap(find.byTooltip(AppStrings.hintTooltip));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final beforeReset01 = tester
+        .widget<TileWidget>(find.byKey(const ValueKey('tile_1_0_1')))
+        .tile
+        .rotation;
+    final beforeReset13 = tester
+        .widget<TileWidget>(find.byKey(const ValueKey('tile_1_1_3')))
+        .tile
+        .rotation;
+    expect(
+      beforeReset01 != startRot01 || beforeReset13 != startRot13,
+      isTrue,
+    );
+
+    // Tap Reset -> confirmation popup shown; Cancel leaves tiles unchanged.
+    await tester.tap(find.text('Reset'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Reset this level?'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('OK'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      tester.widget<TileWidget>(find.byKey(const ValueKey('tile_1_0_1'))).tile.rotation,
+      beforeReset01,
+    );
+    expect(
+      tester.widget<TileWidget>(find.byKey(const ValueKey('tile_1_1_3'))).tile.rotation,
+      beforeReset13,
+    );
+
+    // Tap Reset -> OK resets ALL tiles (including hinted tiles) back to starting rotations.
+    await tester.tap(find.text('Reset'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('OK'));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(
+      tester.widget<TileWidget>(find.byKey(const ValueKey('tile_1_0_1'))).tile.rotation,
+      startRot01,
+    );
+    expect(
+      tester.widget<TileWidget>(find.byKey(const ValueKey('tile_1_1_3'))).tile.rotation,
+      startRot13,
+    );
+  });
+
+  testWidgets('Failed walk shows TryAgainDialog, 2 free hints on L1, no Show solution, paid hint asks 150 coins', (
     WidgetTester tester,
   ) async {
     late ProviderContainer container;
@@ -93,7 +182,7 @@ void main() {
           audioServiceProvider.overrideWithValue(
             AudioService(backend: NoopSoundBackend()),
           ),
-          initialProgressProvider.overrideWithValue(Progress()),
+          initialProgressProvider.overrideWithValue(Progress(coins: 200)),
         ],
         child: Consumer(
           builder: (context, ref, _) {
@@ -107,7 +196,7 @@ void main() {
     );
     await pumpUntilLevelLoaded(tester);
 
-    // Fail walk -> full-screen Fail.dc.html TryAgainDialog shown with Try again + Show a hint.
+    // Fail walk -> TryAgainDialog shown with Try again + Show a hint.
     await tester.tap(find.text(AppStrings.goButton));
     await tester.pump();
     for (var i = 0; i < 6; i++) {
@@ -124,22 +213,30 @@ void main() {
     expect(find.text(AppStrings.tryAgain), findsOneWidget);
     expect(find.text(AppStrings.showHintButton), findsOneWidget);
 
-    // Tap "Show a hint" -> triggers 1st free hint and dismisses full-screen overlay.
+    // Tap "Show a hint" -> uses 1st free hint on L1 (no coins spent).
     await tester.tap(find.text(AppStrings.showHintButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(TryAgainDialog), findsNothing);
+    expect(container.read(progressProvider).hintsUsedForLevel(1), 1);
+    expect(container.read(progressProvider).coins, 200);
 
-    // Tap Hint 2 more times (3 total); no coins deducted, "Show solution" appears.
-    for (var i = 0; i < 2; i++) {
-      await tester.tap(find.byTooltip(AppStrings.hintTooltip));
-      await tester.pump(const Duration(milliseconds: 150));
-    }
-    expect(container.read(progressProvider).coins, 0);
-    expect(find.text(AppStrings.showSolutionLabel), findsOneWidget);
+    // Tap Hint once more -> uses 2nd free hint on L1 (no coins spent, no "Show solution").
+    await tester.tap(find.byTooltip(AppStrings.hintTooltip));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(container.read(progressProvider).hintsUsedForLevel(1), 2);
+    expect(container.read(progressProvider).coins, 200);
+    expect(find.text('Show solution'), findsNothing);
 
-    await tester.tap(find.text(AppStrings.showSolutionLabel));
+    // 3rd hint prompts "Use 150 coins for a hint?" (Yes/No) -> Yes deducts 150 coins & shows "-150 coins".
+    await tester.tap(find.byTooltip(AppStrings.hintTooltip));
     await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Use 150 coins for a hint?'), findsOneWidget);
+    await tester.tap(find.text('Yes'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(progressProvider).coins, 50);
+    expect(container.read(progressProvider).hintsUsedForLevel(1), 3);
+    expect(find.text('-150 coins'), findsOneWidget);
 
     // Verify Stop cancels an active walk cleanly.
     await tester.tap(find.text(AppStrings.goButton));
@@ -152,7 +249,7 @@ void main() {
     expect(find.text(AppStrings.goButton), findsOneWidget);
   });
 
-  testWidgets('Solving Level 1 saves 3 stars + 25 coins, shows WinDialog, and advances to Level 2', (
+  testWidgets('Solving Level 1 saves 3 stars + 100 coins, shows WinDialog, and advances to Level 2', (
     WidgetTester tester,
   ) async {
     late ProviderContainer container;
@@ -189,11 +286,10 @@ void main() {
 
     expect(find.text('Level 1'), findsOneWidget);
 
-    // Solve Level 1 3-star path: (0,1) x1, (0,2) x3, (2,1) x1.
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_1')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
-    await tester.tap(find.byKey(const ValueKey('tile_1_0_2')));
+    // Solve v2.0 Level 1 3-star path: (1,3) x1, (2,3) x1, (2,2) x1, (2,1) x1.
+    await tester.tap(find.byKey(const ValueKey('tile_1_1_3')));
+    await tester.tap(find.byKey(const ValueKey('tile_1_2_3')));
+    await tester.tap(find.byKey(const ValueKey('tile_1_2_2')));
     await tester.tap(find.byKey(const ValueKey('tile_1_2_1')));
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -208,8 +304,8 @@ void main() {
     final updated = container.read(progressProvider);
     expect(updated.highestUnlocked, 2);
     expect(updated.starsForLevel(1), 3);
-    expect(updated.coins, 25);
-    expect(updated.keys, 1);
+    expect(updated.coins, 100);
+    expect(updated.keys, 0);
 
     // Advance to Level 2 via Next button.
     await tester.tap(find.text(AppStrings.nextLevelLabel));
@@ -237,8 +333,11 @@ void main() {
     );
     await pumpUntilLevelLoaded(tester);
 
-    // Locked tile in Level 3 is at (2, 0) ("corner:0*!").
-    final lockedTile = find.byKey(const ValueKey('tile_3_2_0'));
+    // Find the locked tile on the new v2.0 Level 3 dynamically.
+    final lockedTile = find.byWidgetPredicate(
+      (w) => w is TileWidget && w.tile.locked,
+    );
+    expect(lockedTile, findsOneWidget);
     expect(tester.widget<TileWidget>(lockedTile).showLockBubble, isTrue);
     final before = tester.widget<TileWidget>(lockedTile).tile.rotation;
 
@@ -292,6 +391,14 @@ void main() {
       ),
     );
     await pumpUntilLevelLoaded(tester);
+    // Level 60 is a Master Level -> shows Grand Champion intro first.
+    expect(find.text('Grand Champion'), findsOneWidget);
+    final playButton = find.text(AppStrings.playButton);
+    await tester.ensureVisible(playButton);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(playButton);
+    await tester.pump(const Duration(milliseconds: 200));
+
     expect(find.text('Level 60'), findsOneWidget);
     expect(find.byType(CartoonLion), findsNWidgets(3));
   });

@@ -60,23 +60,54 @@ class SettingsScreen extends ConsumerWidget {
     final audio = ref.read(audioServiceProvider);
     final textTheme = Theme.of(context).textTheme;
 
-    return Scaffold(
-      body: JungleBackground(
-        showLeaves: true,
-        showHill: true,
-        hillTopFraction: 0.76,
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSizes.spaceMd,
-              vertical: AppSizes.spaceSm,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: AppSizes.spaceSm),
-                const Center(
-                  child: WoodBanner(
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) audio.playTileTap();
+      },
+      child: Scaffold(
+        body: JungleBackground(
+          showLeaves: true,
+          showHill: true,
+          hillTopFraction: 0.76,
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSizes.spaceMd,
+                vertical: AppSizes.spaceSm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Tooltip(
+                      message: AppStrings.backTooltip,
+                      child: SizedBox(
+                        width: 84,
+                        child: CartoonButton(
+                          label: AppStrings.backTooltip,
+                          backgroundColor: AppColors.surface,
+                          foregroundColor: AppColors.outline,
+                          minHeight: 48,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          textStyle: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.outline,
+                          ),
+                          onPressed: () {
+                            audio.playTileTap();
+                            context.pop();
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSizes.spaceXs),
+                  const Center(
+                    child: WoodBanner(
                     title: AppStrings.settingsTitle,
                     fontSize: 40,
                     angle: -0.035,
@@ -220,6 +251,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -340,13 +372,21 @@ class _VolumeSliderRowState extends State<_VolumeSliderRow> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              AppStrings.volumeLabel,
-              style: textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppColors.outline,
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  AppStrings.volumeLabel,
+                  maxLines: 1,
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.outline,
+                  ),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               '$percent%',
               style: textTheme.titleMedium?.copyWith(

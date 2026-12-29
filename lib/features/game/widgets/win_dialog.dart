@@ -13,12 +13,15 @@ import '../../../core/widgets/cartoon_button.dart';
 import '../../../core/widgets/coin_chip.dart';
 import '../../../core/widgets/jungle_background.dart';
 import '../../../core/widgets/key_chip.dart';
+import '../../../core/widgets/trophy_icon.dart';
 import '../../../data/models/animal_type.dart';
+import '../../../data/models/world_info.dart';
 import '../../../game/widgets/cartoon_props.dart';
 
 enum WinDialogAction { replay, nextLevel, backToLevels }
 
-/// Full-screen Win celebration matching `Win.dc.html` in `Path Pals screens-project.zip`.
+/// Full-screen Win celebration with Master trophy drop/bounce on first win
+/// or trophy upgrade (static trophy on other Master replays).
 class WinDialog extends StatefulWidget {
   const WinDialog({
     super.key,
@@ -26,9 +29,15 @@ class WinDialog extends StatefulWidget {
     required this.starsEarned,
     required this.coinsEarned,
     required this.hasNextLevel,
-    this.keysEarned = 1,
+    this.keysEarned = 0,
     this.bonusCoins = 0,
     this.equippedItems = const [],
+    this.masterTitle,
+    this.trophyEarned,
+    this.animateTrophy = false,
+    this.onPlayTrophySound,
+    this.onStopSounds,
+    this.noNewStars = false,
   });
 
   final AnimalType animal;
@@ -38,6 +47,14 @@ class WinDialog extends StatefulWidget {
   final int keysEarned;
   final int bonusCoins;
   final List<String> equippedItems;
+  final String? masterTitle;
+  final TrophyTier? trophyEarned;
+
+  /// True only on first Master win or trophy tier upgrade.
+  final bool animateTrophy;
+  final VoidCallback? onPlayTrophySound;
+  final VoidCallback? onStopSounds;
+  final bool noNewStars;
 
   static Future<WinDialogAction?> show(
     BuildContext context, {
@@ -45,9 +62,15 @@ class WinDialog extends StatefulWidget {
     required int starsEarned,
     required int coinsEarned,
     required bool hasNextLevel,
-    int keysEarned = 1,
+    int keysEarned = 0,
     int bonusCoins = 0,
     List<String> equippedItems = const [],
+    String? masterTitle,
+    TrophyTier? trophyEarned,
+    bool animateTrophy = false,
+    VoidCallback? onPlayTrophySound,
+    VoidCallback? onStopSounds,
+    bool noNewStars = false,
   }) {
     return showGeneralDialog<WinDialogAction>(
       context: context,
@@ -61,6 +84,12 @@ class WinDialog extends StatefulWidget {
         keysEarned: keysEarned,
         bonusCoins: bonusCoins,
         equippedItems: equippedItems,
+        masterTitle: masterTitle,
+        trophyEarned: trophyEarned,
+        animateTrophy: animateTrophy,
+        onPlayTrophySound: onPlayTrophySound,
+        onStopSounds: onStopSounds,
+        noNewStars: noNewStars,
       ),
     );
   }
@@ -70,27 +99,86 @@ class WinDialog extends StatefulWidget {
 }
 
 class _WinDialogState extends State<WinDialog>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final ConfettiController _confettiController;
   late final AnimationController _revealController;
+  late final AnimationController _trophyController;
+  late final AnimationController _postTrophyController;
+  bool _started = false;
+
+  bool get _playsTrophySequence =>
+      widget.trophyEarned != null && widget.animateTrophy;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     HapticUtils.mediumPop();
     _confettiController = ConfettiController(
       duration: AppDurations.winCelebration,
-    )..play();
+    );
     _revealController = AnimationController(
       vsync: this,
       duration: AppDurations.winCelebration,
-    )..forward();
+    );
+    _trophyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          _confettiController.play();
+          _postTrophyController.forward(from: 0);
+        }
+      });
+    _postTrophyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+    if (reduceMotion) {
+      _revealController.value = 1.0;
+      _trophyController.value = 1.0;
+      _postTrophyController.value = 1.0;
+      return;
+    }
+
+    _revealController.forward();
+    if (_playsTrophySequence) {
+      widget.onPlayTrophySound?.call();
+      _trophyController.forward(from: 0);
+    } else {
+      _trophyController.value = 1.0;
+      _postTrophyController.value = 1.0;
+      _confettiController.play();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      widget.onStopSounds?.call();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.onStopSounds?.call();
     _confettiController.dispose();
     _revealController.dispose();
+    _trophyController.dispose();
+    _postTrophyController.dispose();
     super.dispose();
   }
 
@@ -177,6 +265,99 @@ class _WinDialogState extends State<WinDialog>
                             },
                           ),
                           const SizedBox(height: AppSizes.spaceXs),
+                          if (widget.trophyEarned != null) ...[
+                            AnimatedBuilder(
+                              animation: _trophyController,
+                              builder: (_, child) {
+                                final dy = _playsTrophySequence
+                                    ? -200.0 *
+                                        (1.0 -
+                                            Curves.bounceOut.transform(
+                                              _trophyController.value,
+                                            ))
+                                    : 0.0;
+                                return Transform.translate(
+                                  key: const ValueKey('win_trophy_drop'),
+                                  offset: Offset(0, dy),
+                                  child: child,
+                                );
+                              },
+                              child: TrophyIcon(
+                                size: 78,
+                                tier: widget.trophyEarned,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedBuilder(
+                              animation: _postTrophyController,
+                              builder: (_, child) {
+                                final scale = _playsTrophySequence
+                                    ? Curves.easeOutBack.transform(
+                                        _postTrophyController.value,
+                                      )
+                                    : 1.0;
+                                return Transform.scale(
+                                  scale: scale.clamp(0.0, 1.15),
+                                  child: Opacity(
+                                    opacity: _playsTrophySequence
+                                        ? _postTrophyController.value
+                                        : 1.0,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSizes.spaceSm,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: TrophyIcon.fillFor(widget.trophyEarned),
+                                  borderRadius: BorderRadius.circular(
+                                    AppSizes.radiusPill,
+                                  ),
+                                  border: Border.all(
+                                    color: AppColors.outline,
+                                    width: 2.5,
+                                  ),
+                                ),
+                                child: Text(
+                                  widget.trophyEarned!.title,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.outline,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: AppSizes.spaceXs),
+                          ],
+                          if (widget.noNewStars) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSizes.spaceSm,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  AppSizes.radiusPill,
+                                ),
+                                border: Border.all(
+                                  color: AppColors.outline,
+                                  width: 2.5,
+                                ),
+                              ),
+                              child: Text(
+                                'No new stars this time',
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.outline,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: AppSizes.spaceXs),
+                          ],
                           Wrap(
                             alignment: WrapAlignment.center,
                             spacing: AppSizes.spaceSm,
@@ -191,7 +372,8 @@ class _WinDialogState extends State<WinDialog>
                                 KeyChip(
                                   keysCount: widget.keysEarned,
                                   prefix: '+',
-                                  suffix: ' key',
+                                  suffix:
+                                      widget.keysEarned == 1 ? ' key' : ' keys',
                                 ),
                             ],
                           ),
@@ -213,7 +395,9 @@ class _WinDialogState extends State<WinDialog>
                                 ),
                               ),
                               child: Text(
-                                AppStrings.milestoneBonusLabel,
+                                widget.masterTitle != null
+                                    ? '+${widget.bonusCoins} ${widget.masterTitle} Bonus!'
+                                    : AppStrings.milestoneBonusLabel,
                                 style: textTheme.bodyMedium?.copyWith(
                                   fontWeight: FontWeight.w800,
                                   color: AppColors.outline,
@@ -252,13 +436,17 @@ class _WinDialogState extends State<WinDialog>
                                 },
                                 child: widget.animal == AnimalType.monkey
                                     ? CartoonMonkeyFullBody(
-                                        height: 210,
+                                        height: widget.trophyEarned != null
+                                            ? 156
+                                            : 210,
                                         mood: AnimalMood.happy,
                                         equippedItems: widget.equippedItems,
                                       )
                                     : CartoonAnimal(
                                         animal: widget.animal,
-                                        size: 148,
+                                        size: widget.trophyEarned != null
+                                            ? 116
+                                            : 148,
                                         mood: AnimalMood.happy,
                                         equippedItems: widget.equippedItems,
                                       ),
@@ -266,44 +454,74 @@ class _WinDialogState extends State<WinDialog>
                               const SizedBox(width: AppSizes.spaceXs),
                               CartoonGoalFood(
                                 animal: widget.animal,
-                                size: 80,
+                                size: widget.trophyEarned != null ? 64 : 80,
                               ),
                             ],
                           ),
                           const SizedBox(height: AppSizes.spaceSm),
-                          SizedBox(
-                            width: 240,
-                            child: CartoonButton(
-                              label: widget.hasNextLevel
-                                  ? AppStrings.nextLevelLabel
-                                  : AppStrings.levelsTitle,
-                              backgroundColor: AppColors.primary,
-                              foregroundColor: AppColors.outline,
-                              minHeight: 68,
-                              expandWidth: true,
-                              textStyle: textTheme.headlineMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.outline,
-                              ),
-                              onPressed: () => Navigator.of(context).pop(
-                                widget.hasNextLevel
-                                    ? WinDialogAction.nextLevel
-                                    : WinDialogAction.backToLevels,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: AppSizes.spaceXs),
-                          SizedBox(
-                            width: 180,
-                            child: CartoonButton(
-                              label: AppStrings.playAgainLabel,
-                              backgroundColor: AppColors.surface,
-                              foregroundColor: AppColors.outline,
-                              minHeight: 54,
-                              expandWidth: true,
-                              onPressed: () => Navigator.of(context).pop(
-                                WinDialogAction.replay,
-                              ),
+                          AnimatedBuilder(
+                            animation: _postTrophyController,
+                            builder: (_, child) {
+                              final scale = _playsTrophySequence
+                                  ? Curves.easeOutBack.transform(
+                                      _postTrophyController.value,
+                                    )
+                                  : 1.0;
+                              return Transform.scale(
+                                scale: scale.clamp(0.0, 1.15),
+                                child: Opacity(
+                                  opacity: _playsTrophySequence
+                                      ? _postTrophyController.value
+                                      : 1.0,
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: Column(
+                              children: [
+                                SizedBox(
+                                  width: 240,
+                                  child: CartoonButton(
+                                    label: widget.hasNextLevel
+                                        ? AppStrings.nextLevelLabel
+                                        : AppStrings.levelsTitle,
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: AppColors.outline,
+                                    minHeight: 68,
+                                    expandWidth: true,
+                                    textStyle:
+                                        textTheme.headlineMedium?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.outline,
+                                    ),
+                                    onPressed: () {
+                                      widget.onStopSounds?.call();
+                                      Navigator.of(context).pop(
+                                        widget.hasNextLevel
+                                            ? WinDialogAction.nextLevel
+                                            : WinDialogAction.backToLevels,
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(height: AppSizes.spaceXs),
+                                SizedBox(
+                                  width: 180,
+                                  child: CartoonButton(
+                                    label: AppStrings.playAgainLabel,
+                                    backgroundColor: AppColors.surface,
+                                    foregroundColor: AppColors.outline,
+                                    minHeight: 54,
+                                    expandWidth: true,
+                                    onPressed: () {
+                                      widget.onStopSounds?.call();
+                                      Navigator.of(context).pop(
+                                        WinDialogAction.replay,
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],

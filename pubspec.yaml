@@ -71,6 +71,8 @@ flutter:
     - assets/images/characters/
     - assets/images/items/
     - assets/images/tiles/
+    - assets/images/chest/
+    - assets/images/trophies/
     - assets/images/accessories/momo/
     - assets/images/accessories/finny/
     - assets/images/accessories/tilo/

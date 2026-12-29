@@ -1,12 +1,18 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/test_mode.dart';
 import '../../core/constants/app_strings.dart';
+import '../../game/engine/path_finder.dart';
 import '../models/animal_type.dart';
 import '../models/dress_up_item.dart';
+import '../models/level_data.dart';
 import '../models/progress.dart';
+import '../models/tile_data.dart';
+import '../models/world_info.dart';
 import '../services/storage_service.dart';
 
 /// Saved mid-level grid state for resuming after the app closes (F16 & TRD 4.8).
@@ -14,6 +20,9 @@ class LevelInProgress {
   const LevelInProgress({
     required this.levelId,
     required this.rotations,
+    this.layoutHash,
+    this.hintedRotations = const {},
+    this.elapsedSeconds = 0,
   });
 
   factory LevelInProgress.fromJson(Map<String, dynamic> json) {
@@ -26,17 +35,74 @@ class LevelInProgress {
               .toList(growable: false),
         )
         .toList(growable: false);
-    return LevelInProgress(levelId: levelId, rotations: rotations);
+    final layoutHash = json['layoutHash'] as String?;
+    final rawHints = json['hintedRotations'];
+    final hinted = <String, int>{};
+    if (rawHints is Map) {
+      for (final entry in rawHints.entries) {
+        final rot = entry.value is int
+            ? entry.value as int
+            : int.tryParse(entry.value.toString());
+        if (rot != null) {
+          hinted[entry.key.toString()] = ((rot % 4) + 4) % 4;
+        }
+      }
+    }
+    final elapsedSeconds = math.max(0, (json['elapsedSeconds'] as int?) ?? 0);
+    return LevelInProgress(
+      levelId: levelId,
+      rotations: rotations,
+      layoutHash: layoutHash,
+      hintedRotations: hinted,
+      elapsedSeconds: elapsedSeconds,
+    );
   }
 
   final int levelId;
   final List<List<int>> rotations;
+  final String? layoutHash;
+  final Map<String, int> hintedRotations;
+  final int elapsedSeconds;
+
+  /// Parses [hintedRotations] (`"row,col" -> rot`) into typed [GridPos] keys.
+  Map<GridPos, int> get parsedHintedRotations {
+    final result = <GridPos, int>{};
+    for (final entry in hintedRotations.entries) {
+      final parts = entry.key.split(',');
+      if (parts.length != 2) continue;
+      final r = int.tryParse(parts[0]);
+      final c = int.tryParse(parts[1]);
+      if (r != null && c != null) {
+        result[GridPos(r, c)] = ((entry.value % 4) + 4) % 4;
+      }
+    }
+    return result;
+  }
+
+  /// Returns true only if this saved mid-level state matches [level]'s current
+  /// layout (so unchanged v1.1 levels keep their in-progress state while
+  /// redesigned v2.0 levels clear theirs cleanly).
+  bool matchesLevel(LevelData level) {
+    if (levelId != level.id) return false;
+    if (rotations.length != level.rows) return false;
+    for (var r = 0; r < level.rows; r++) {
+      if (rotations[r].length != level.cols) return false;
+    }
+    if (layoutHash != null) {
+      return layoutHash == level.layoutHash;
+    }
+    // Pre-v2.0 saved state without layoutHash: keep only for untouched v1.1 levels.
+    return level.schemaVersion == 1;
+  }
 
   Map<String, dynamic> toJson() => {
         'levelId': levelId,
+        if (layoutHash != null) 'layoutHash': layoutHash,
         'rotations': [
           for (final row in rotations) [for (final rot in row) rot],
         ],
+        if (hintedRotations.isNotEmpty) 'hintedRotations': hintedRotations,
+        if (elapsedSeconds > 0) 'elapsedSeconds': elapsedSeconds,
       };
 }
 
@@ -46,6 +112,9 @@ class ProgressRepository {
 
   final StorageService _storage;
 
+  /// True when underlying storage failed to initialize or read.
+  bool get storageReadFailed => _storage.readFailed;
+
   Future<Progress> loadProgress() async {
     final starsJson = await _storage.getString(AppStrings.keyProgressStars);
     final highest = await _storage.getInt(AppStrings.keyHighestUnlocked);
@@ -53,26 +122,91 @@ class ProgressRepository {
     final keys = await _storage.getInt(AppStrings.keyKeys);
     final ownedJson = await _storage.getString(AppStrings.keyOwnedItems);
     final outfitsJson = await _storage.getString(AppStrings.keyAnimalOutfits);
+    final claimedJson =
+        await _storage.getString(AppStrings.keyMasterRewardsClaimed);
+    final keyLevelsClaimedJson =
+        await _storage.getString(AppStrings.keyKeyLevelsClaimed);
+    final unlockedWorldsJson =
+        await _storage.getString(AppStrings.keyUnlockedWorlds);
+    final trophiesJson = await _storage.getString(AppStrings.keyTrophies);
+    final hintsUsedJson = await _storage.getString(AppStrings.keyHintsUsed);
     final soundOn = await _storage.getBool(AppStrings.keySoundOn);
     final musicOn = await _storage.getBool(AppStrings.keyMusicOn);
     final volume = await _storage.getDouble(AppStrings.keyVolume);
 
-    return Progress(
+    final starsPerLevel = _decodeStarsMap(starsJson);
+    final claimed = _decodeIntSet(claimedJson);
+    final unlockedWorlds = <int>{0, ..._decodeIntSet(unlockedWorldsJson)};
+    final trophies = Map<int, int>.from(_decodeStarsMap(trophiesJson));
+    var nextCoins = math.max(0, coins ?? AppStrings.defaultCoins);
+    var migrated = false;
+
+    // One-time v2.0 migration: players who already passed a Master Level receive
+    // its 500 coins and upgrade-only trophy once.
+    for (final world in WorldInfo.allWorlds) {
+      final mId = world.masterLevelId;
+      final best = starsPerLevel[mId] ?? 0;
+      if (best > 0) {
+        final prevTrophy = trophies[mId] ?? 0;
+        if (best > prevTrophy) {
+          trophies[mId] = best;
+          migrated = true;
+        }
+        if (claimed.add(mId)) {
+          nextCoins += AppStrings.masterBonusCoins;
+          migrated = true;
+        }
+      }
+    }
+
+    // Persist newly unlocked worlds so they never re-lock.
+    final totalStars =
+        starsPerLevel.values.fold<int>(0, (sum, value) => sum + value);
+    for (final world in WorldInfo.allWorlds) {
+      if (world.index == 0) continue;
+      final prevMaster = world.previousMasterLevelId!;
+      if (!unlockedWorlds.contains(world.index) &&
+          (starsPerLevel[prevMaster] ?? 0) > 0 &&
+          totalStars >= world.starsRequired) {
+        unlockedWorlds.add(world.index);
+        migrated = true;
+      }
+    }
+
+    final loaded = Progress(
       highestUnlocked: (highest ?? 1).clamp(1, AppStrings.totalLevels),
-      starsPerLevel: _decodeStarsMap(starsJson),
-      coins: math.max(0, coins ?? AppStrings.defaultCoins),
+      starsPerLevel: starsPerLevel,
+      coins: nextCoins,
       keys: math.max(0, keys ?? 0),
       ownedItems: _decodeOwnedItems(ownedJson),
       outfits: _decodeOutfits(outfitsJson),
+      masterRewardsClaimed: claimed,
+      keyLevelsClaimed: _decodeIntSet(keyLevelsClaimedJson),
+      unlockedWorlds: unlockedWorlds,
+      trophies: trophies,
+      hintsUsed: _decodeCountMap(hintsUsedJson),
       soundOn: soundOn ?? true,
       musicOn: musicOn ?? true,
       volume: (volume ?? AppStrings.defaultVolume).clamp(0.0, 1.0),
     );
+
+    if (migrated && !_storage.readFailed) {
+      await saveProgress(loaded);
+    }
+    return loaded;
   }
 
   Future<void> saveProgress(Progress progress) async {
     final encodedStars = jsonEncode({
       for (final entry in progress.starsPerLevel.entries)
+        entry.key.toString(): entry.value,
+    });
+    final encodedTrophies = jsonEncode({
+      for (final entry in progress.trophies.entries)
+        entry.key.toString(): entry.value,
+    });
+    final encodedHintsUsed = jsonEncode({
+      for (final entry in progress.hintsUsed.entries)
         entry.key.toString(): entry.value,
     });
     final encodedOutfits = jsonEncode({
@@ -92,6 +226,20 @@ class ProgressRepository {
       jsonEncode(progress.ownedItems.toList(growable: false)),
     );
     await _storage.setString(AppStrings.keyAnimalOutfits, encodedOutfits);
+    await _storage.setString(
+      AppStrings.keyMasterRewardsClaimed,
+      jsonEncode(progress.masterRewardsClaimed.toList(growable: false)),
+    );
+    await _storage.setString(
+      AppStrings.keyKeyLevelsClaimed,
+      jsonEncode(progress.keyLevelsClaimed.toList(growable: false)),
+    );
+    await _storage.setString(
+      AppStrings.keyUnlockedWorlds,
+      jsonEncode(progress.unlockedWorlds.toList(growable: false)),
+    );
+    await _storage.setString(AppStrings.keyTrophies, encodedTrophies);
+    await _storage.setString(AppStrings.keyHintsUsed, encodedHintsUsed);
     await _storage.setBool(AppStrings.keySoundOn, progress.soundOn);
     await _storage.setBool(AppStrings.keyMusicOn, progress.musicOn);
     await _storage.setDouble(AppStrings.keyVolume, progress.volume.clamp(0.0, 1.0));
@@ -115,6 +263,11 @@ class ProgressRepository {
     await _storage.remove(AppStrings.keyKeys);
     await _storage.remove(AppStrings.keyOwnedItems);
     await _storage.remove(AppStrings.keyAnimalOutfits);
+    await _storage.remove(AppStrings.keyMasterRewardsClaimed);
+    await _storage.remove(AppStrings.keyKeyLevelsClaimed);
+    await _storage.remove(AppStrings.keyUnlockedWorlds);
+    await _storage.remove(AppStrings.keyTrophies);
+    await _storage.remove(AppStrings.keyHintsUsed);
     await _storage.remove(AppStrings.keyLevelInProgress);
   }
 
@@ -159,6 +312,43 @@ class ProgressRepository {
     }
   }
 
+  static Map<int, int> _decodeCountMap(String? rawJson) {
+    if (rawJson == null || rawJson.isEmpty) return <int, int>{};
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map) return <int, int>{};
+      final result = <int, int>{};
+      for (final entry in decoded.entries) {
+        final key = int.tryParse(entry.key.toString());
+        final value = entry.value is int
+            ? entry.value as int
+            : int.tryParse(entry.value.toString());
+        if (key != null && value != null && value >= 0) {
+          result[key] = value;
+        }
+      }
+      return result;
+    } catch (_) {
+      return <int, int>{};
+    }
+  }
+
+  static Set<int> _decodeIntSet(String? rawJson) {
+    if (rawJson == null || rawJson.isEmpty) return <int>{};
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! List) return <int>{};
+      final result = <int>{};
+      for (final item in decoded) {
+        final parsed = item is int ? item : int.tryParse(item.toString());
+        if (parsed != null) result.add(parsed);
+      }
+      return result;
+    } catch (_) {
+      return <int>{};
+    }
+  }
+
   static Set<String> _decodeOwnedItems(String? rawJson) {
     if (rawJson == null || rawJson.isEmpty) return const {};
     try {
@@ -200,6 +390,21 @@ final progressRepositoryProvider = Provider<ProgressRepository>((ref) {
 /// Optional preloaded progress supplied at startup in `main.dart`.
 final initialProgressProvider = Provider<Progress?>((ref) => null);
 
+class StorageReadFailedNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.watch(progressRepositoryProvider).storageReadFailed;
+
+  void setFailed(bool value) {
+    if (state != value) state = value;
+  }
+}
+
+/// True when loading saved progress from device storage failed (UX 6.4).
+final storageReadFailedProvider =
+    NotifierProvider<StorageReadFailedNotifier, bool>(
+  StorageReadFailedNotifier.new,
+);
+
 class ProgressNotifier extends Notifier<Progress> {
   Future<void>? _hydrationFuture;
   bool _hydrated = false;
@@ -223,6 +428,9 @@ class ProgressNotifier extends Notifier<Progress> {
     final repo = ref.read(progressRepositoryProvider);
     final loaded = await repo.loadProgress();
     if (!ref.mounted) return;
+    if (repo.storageReadFailed) {
+      ref.read(storageReadFailedProvider.notifier).setFailed(true);
+    }
     state = loaded;
   }
 
@@ -233,15 +441,27 @@ class ProgressNotifier extends Notifier<Progress> {
     }
   }
 
-  Future<void> completeLevel({
+  /// Completes [levelId], awarding PRD 3.10 coins (20/new star, +40 first 3★,
+  /// +500 first Master clear) and timed keys once per key level.
+  /// Returns the number of keys awarded on this completion.
+  Future<int> completeLevel({
     required int levelId,
     required int starsEarned,
-    required int coinsEarned,
-    int keysEarned = 1,
+    int? coinsEarned,
+    int? elapsedSeconds,
+    int keysEarned = 0,
   }) async {
     await _ensureHydrated();
+    // Playing in test-unlock mode must never mutate saved progress or clear
+    // the player's real in-progress level.
+    if (!kReleaseMode && ref.read(testUnlockProvider)) return 0;
     final prevStars = state.starsPerLevel[levelId] ?? 0;
-    final nextStars = math.max(prevStars, starsEarned.clamp(1, 3));
+    final clampedEarned = starsEarned.clamp(0, 3);
+    final nextStars = math.max(prevStars, clampedEarned);
+    final starCoins = PathFinder.computeNewStarCoins(
+      previousBestStars: prevStars,
+      starsEarned: clampedEarned,
+    );
     final updatedMap = Map<int, int>.from(state.starsPerLevel)
       ..[levelId] = nextStars;
     final nextUnlocked =
@@ -249,14 +469,55 @@ class ProgressNotifier extends Notifier<Progress> {
             ? levelId + 1
             : state.highestUnlocked;
 
+    final nextClaimed = Set<int>.from(state.masterRewardsClaimed);
+    final nextTrophies = Map<int, int>.from(state.trophies);
+    var bonusCoins = 0;
+
+    if (WorldInfo.isMasterLevel(levelId)) {
+      final prevRank = nextTrophies[levelId] ?? 0;
+      nextTrophies[levelId] = math.max(prevRank, nextStars);
+      if (nextClaimed.add(levelId)) {
+        bonusCoins = AppStrings.masterBonusCoins;
+      }
+    }
+
+    // PRD 3.9: keys ONLY on levels 5, 10, ..., 60, once per level, within time limit.
+    final nextKeyClaimed = Set<int>.from(state.keyLevelsClaimed);
+    var awardedKeys = 0;
+    final keyRule = KeyLevelRule.forLevel(levelId);
+    if (keyRule != null &&
+        !nextKeyClaimed.contains(levelId) &&
+        elapsedSeconds != null &&
+        elapsedSeconds <= keyRule.timeLimitSeconds) {
+      awardedKeys = keyRule.keys;
+      nextKeyClaimed.add(levelId);
+    }
+
+    final totalStars =
+        updatedMap.values.fold<int>(0, (sum, value) => sum + value);
+    final nextUnlockedWorlds = Set<int>.from(state.unlockedWorlds);
+    for (final world in WorldInfo.allWorlds) {
+      if (world.index == 0) continue;
+      final prevMaster = world.previousMasterLevelId!;
+      if ((updatedMap[prevMaster] ?? 0) > 0 &&
+          totalStars >= world.starsRequired) {
+        nextUnlockedWorlds.add(world.index);
+      }
+    }
+
     state = state.copyWith(
       highestUnlocked: nextUnlocked,
       starsPerLevel: updatedMap,
-      coins: state.coins + coinsEarned,
-      keys: state.keys + math.max(0, keysEarned),
+      coins: state.coins + starCoins + bonusCoins,
+      keys: state.keys + awardedKeys,
+      masterRewardsClaimed: nextClaimed,
+      keyLevelsClaimed: nextKeyClaimed,
+      unlockedWorlds: nextUnlockedWorlds,
+      trophies: nextTrophies,
     );
     await ref.read(progressRepositoryProvider).saveProgress(state);
     await ref.read(progressRepositoryProvider).clearLevelInProgress();
+    return awardedKeys;
   }
 
   Future<bool> spendCoins(int amount) async {
@@ -264,6 +525,26 @@ class ProgressNotifier extends Notifier<Progress> {
     if (amount <= 0) return true;
     if (state.coins < amount) return false;
     state = state.copyWith(coins: state.coins - amount);
+    await ref.read(progressRepositoryProvider).saveProgress(state);
+    return true;
+  }
+
+  /// Records a hint usage (spec 3.8) and deducts [coinCost] if paid.
+  /// Saves `coins` and `hintsUsed` immediately; never mutates real progress
+  /// when `TEST_UNLOCK` mode is active.
+  Future<bool> recordHintUsed({
+    required int levelId,
+    int coinCost = 0,
+  }) async {
+    await _ensureHydrated();
+    if (!kReleaseMode && ref.read(testUnlockProvider)) return true;
+    if (coinCost > 0 && state.coins < coinCost) return false;
+    final nextHints = Map<int, int>.from(state.hintsUsed);
+    nextHints[levelId] = (nextHints[levelId] ?? 0) + 1;
+    state = state.copyWith(
+      coins: state.coins - math.max(0, coinCost),
+      hintsUsed: nextHints,
+    );
     await ref.read(progressRepositoryProvider).saveProgress(state);
     return true;
   }

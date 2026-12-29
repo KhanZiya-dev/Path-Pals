@@ -26,12 +26,12 @@ class DressUpItem {
   static const String flower = 'Flower';
 
   static const List<DressUpItem> catalog = [
-    DressUpItem(name: partyHat, price: 200, slot: AccessorySlot.head),
-    DressUpItem(name: crown, price: 300, slot: AccessorySlot.head),
-    DressUpItem(name: cap, price: 150, slot: AccessorySlot.head),
-    DressUpItem(name: glasses, price: 90, slot: AccessorySlot.face),
-    DressUpItem(name: bowTie, price: 100, slot: AccessorySlot.neck),
-    DressUpItem(name: flower, price: 80, slot: AccessorySlot.head),
+    DressUpItem(name: flower, price: 100, slot: AccessorySlot.head),
+    DressUpItem(name: glasses, price: 700, slot: AccessorySlot.face),
+    DressUpItem(name: bowTie, price: 1000, slot: AccessorySlot.neck),
+    DressUpItem(name: cap, price: 1500, slot: AccessorySlot.head),
+    DressUpItem(name: partyHat, price: 2200, slot: AccessorySlot.head),
+    DressUpItem(name: crown, price: 3000, slot: AccessorySlot.head),
   ];
 
   static DressUpItem? byName(String name) {

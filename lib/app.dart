@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/config/test_mode.dart';
 import 'core/constants/app_durations.dart';
 import 'core/constants/app_sizes.dart';
 import 'core/constants/app_strings.dart';
+import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/cartoon_button.dart';
 import 'data/models/progress.dart';
 import 'data/repositories/progress_repository.dart';
 import 'data/services/audio_service.dart';
@@ -19,6 +22,7 @@ import 'features/level_select/level_select_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shop/shop_screen.dart';
 import 'features/treasure/treasure_screen.dart';
+import 'features/trophies/trophies_screen.dart';
 
 /// Named route paths for Path Pals navigation.
 abstract final class AppRoutes {
@@ -29,6 +33,7 @@ abstract final class AppRoutes {
   static const String shop = '/shop';
   static const String friends = '/friends';
   static const String treasure = '/treasure';
+  static const String trophies = '/trophies';
 }
 
 /// Root GoRouter configuration for Home, Level Select, Game, and Settings.
@@ -79,6 +84,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
+        path: AppRoutes.trophies,
+        pageBuilder: (context, state) => _fadeSlidePage(
+          state: state,
+          child: const TrophiesScreen(),
+        ),
+      ),
+      GoRoute(
         path: AppRoutes.game,
         pageBuilder: (context, state) {
           final rawId = state.pathParameters['levelId'] ?? '1';
@@ -125,6 +137,8 @@ class PathPalsApp extends ConsumerStatefulWidget {
 
 class _PathPalsAppState extends ConsumerState<PathPalsApp>
     with WidgetsBindingObserver {
+  bool _storageWarningDismissed = false;
+
   @override
   void initState() {
     super.initState();
@@ -166,6 +180,9 @@ class _PathPalsAppState extends ConsumerState<PathPalsApp>
     });
 
     final router = ref.watch(appRouterProvider);
+    final showTestBadge = !kReleaseMode && ref.watch(testUnlockProvider);
+    final showStorageWarning =
+        !_storageWarningDismissed && ref.watch(storageReadFailedProvider);
 
     return MaterialApp.router(
       title: AppStrings.appName,
@@ -178,9 +195,26 @@ class _PathPalsAppState extends ConsumerState<PathPalsApp>
           minScaleFactor: 1.0,
           maxScaleFactor: AppSizes.maxFontScale,
         );
+        final overlays = <Widget>[
+          if (showTestBadge) const TestModeBadge(),
+          if (showStorageWarning)
+            _StorageReadWarningBanner(
+              topOffset: showTestBadge ? 38 : 8,
+              onDismiss: () => setState(() => _storageWarningDismissed = true),
+            ),
+        ];
+        final appChild = overlays.isNotEmpty
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  child ?? const SizedBox.shrink(),
+                  ...overlays,
+                ],
+              )
+            : (child ?? const SizedBox.shrink());
         final content = MediaQuery(
           data: mediaQuery.copyWith(textScaler: clampedScaler),
-          child: child ?? const SizedBox.shrink(),
+          child: appChild,
         );
         if (kIsWeb && mediaQuery.size.width > 560) {
           return ColoredBox(
@@ -201,6 +235,79 @@ class _PathPalsAppState extends ConsumerState<PathPalsApp>
         }
         return content;
       },
+    );
+  }
+}
+
+class _StorageReadWarningBanner extends StatelessWidget {
+  const _StorageReadWarningBanner({
+    required this.topOffset,
+    required this.onDismiss,
+  });
+
+  final double topOffset;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, topOffset, 12, 0),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppColors.outline, width: 3),
+                boxShadow: const [
+                  BoxShadow(
+                    color: AppColors.buttonShadow,
+                    offset: Offset(0, 4),
+                    blurRadius: 0,
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Could not load saved progress. Your save was kept safe.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.outline,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 64,
+                    child: CartoonButton(
+                      label: 'OK',
+                      backgroundColor: AppColors.surface,
+                      foregroundColor: AppColors.outline,
+                      minHeight: 48,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      textStyle:
+                          Theme.of(context).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.outline,
+                              ),
+                      onPressed: onDismiss,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

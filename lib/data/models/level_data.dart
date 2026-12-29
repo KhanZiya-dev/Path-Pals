@@ -14,15 +14,15 @@ class LevelData {
     required this.rows,
     required this.cols,
     required List<List<TileData>> grid,
+    List<List<int>>? easySolution,
+    List<List<int>>? starSolution,
     List<List<int>>? solution,
   })  : grid = List.unmodifiable(
           grid.map((row) => List<TileData>.unmodifiable(row)),
         ),
-        solution = solution == null
-            ? null
-            : List.unmodifiable(
-                solution.map((row) => List<int>.unmodifiable(row)),
-              ) {
+        easySolution = _freezeMatrix(easySolution),
+        starSolution = _freezeMatrix(starSolution),
+        _legacySolution = _freezeMatrix(solution) {
     if (this.grid.length != rows) {
       throw ArgumentError.value(
         this.grid.length,
@@ -39,22 +39,34 @@ class LevelData {
         );
       }
     }
-    if (this.solution != null) {
-      if (this.solution!.length != rows) {
+    _validateMatrix(this.easySolution, 'easySolution');
+    _validateMatrix(this.starSolution, 'starSolution');
+    _validateMatrix(_legacySolution, 'solution');
+  }
+
+  static List<List<int>>? _freezeMatrix(List<List<int>>? matrix) {
+    if (matrix == null) return null;
+    return List.unmodifiable(
+      matrix.map((row) => List<int>.unmodifiable(row)),
+    );
+  }
+
+  void _validateMatrix(List<List<int>>? matrix, String name) {
+    if (matrix == null) return;
+    if (matrix.length != rows) {
+      throw ArgumentError.value(
+        matrix.length,
+        name,
+        'Expected $rows rows in $name for level $id',
+      );
+    }
+    for (var r = 0; r < rows; r++) {
+      if (matrix[r].length != cols) {
         throw ArgumentError.value(
-          this.solution!.length,
-          'solution',
-          'Expected $rows rows in solution for level $id',
+          matrix[r].length,
+          '$name[$r]',
+          'Expected $cols columns in $name row $r for level $id',
         );
-      }
-      for (var r = 0; r < rows; r++) {
-        if (this.solution![r].length != cols) {
-          throw ArgumentError.value(
-            this.solution![r].length,
-            'solution[$r]',
-            'Expected $cols columns in solution row $r for level $id',
-          );
-        }
       }
     }
   }
@@ -71,15 +83,14 @@ class LevelData {
     final grid = rawTiles
         .map(
           (row) => (row as List<dynamic>)
-              .map((token) => TileData.fromToken(token as String))
+              .map((entry) => TileData.fromJson(entry))
               .toList(),
         )
         .toList();
 
-    List<List<int>>? solution;
-    final rawSolution = json['solution'];
-    if (rawSolution is List<dynamic>) {
-      solution = rawSolution
+    List<List<int>>? parseMatrix(dynamic raw) {
+      if (raw is! List<dynamic>) return null;
+      return raw
           .map(
             (row) => (row as List<dynamic>)
                 .map((rot) => ((rot as int) % 4 + 4) % 4)
@@ -96,7 +107,9 @@ class LevelData {
       rows: rows,
       cols: cols,
       grid: grid,
-      solution: solution,
+      easySolution: parseMatrix(json['easySolution']),
+      starSolution: parseMatrix(json['starSolution']),
+      solution: parseMatrix(json['solution']),
     );
   }
 
@@ -107,7 +120,39 @@ class LevelData {
   final int rows;
   final int cols;
   final List<List<TileData>> grid;
-  final List<List<int>>? solution;
+  final List<List<int>>? easySolution;
+  final List<List<int>>? starSolution;
+  final List<List<int>>? _legacySolution;
+
+  /// Active 3-star solution matrix (prefers v2.0 `starSolution`, falling back
+  /// to legacy `solution`).
+  List<List<int>>? get solution => starSolution ?? _legacySolution;
+
+  /// Stable fingerprint of the level's layout (schema, revision, animal,
+  /// dimensions, tile types, terrain, stars, and locks — ignoring runtime
+  /// rotation changes after the initial snapshot).
+  String get layoutHash {
+    final buf = StringBuffer()
+      ..write('v$schemaVersion|r$revision|${animal.name}|${rows}x$cols|');
+    for (final row in grid) {
+      for (final t in row) {
+        buf
+          ..write(t.type.index)
+          ..write(t.terrain.index)
+          ..write(t.hasStar ? 1 : 0)
+          ..write(t.locked ? 1 : 0)
+          ..write(',');
+      }
+      buf.write(';');
+    }
+    // Simple deterministic FNV-1a 32-bit hex digest (platform-independent).
+    var hash = 0x811c9dc5;
+    for (final unit in buf.toString().codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
+  }
 
   bool inBounds(GridPos pos) =>
       pos.row >= 0 && pos.row < rows && pos.col >= 0 && pos.col < cols;
@@ -156,7 +201,9 @@ class LevelData {
       rows: rows,
       cols: cols,
       grid: nextGrid,
-      solution: solution,
+      easySolution: easySolution,
+      starSolution: starSolution,
+      solution: _legacySolution,
     );
   }
 
@@ -187,17 +234,34 @@ class LevelData {
       rows: rows,
       cols: cols,
       grid: nextGrid,
-      solution: solution,
+      easySolution: easySolution,
+      starSolution: starSolution,
+      solution: _legacySolution,
     );
+  }
+
+  /// Applies the stored `easySolution` rotations (when present).
+  LevelData applyEasySolution() {
+    if (easySolution == null) return this;
+    return withRotations(easySolution!);
+  }
+
+  /// Applies the stored `starSolution` rotations (when present).
+  LevelData applyStarSolution() {
+    if (starSolution == null) return this;
+    return withRotations(starSolution!);
   }
 
   /// Applies the stored 3-star [solution] rotations to all rotatable tiles.
   LevelData applySolution() {
-    if (solution == null) return this;
-    return withRotations(solution!);
+    final active = solution;
+    if (active == null) return this;
+    return withRotations(active);
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson() {
+    if (schemaVersion >= 2) {
+      return {
         'schemaVersion': schemaVersion,
         'id': id,
         'revision': revision,
@@ -205,13 +269,34 @@ class LevelData {
         'rows': rows,
         'cols': cols,
         'tiles': [
-          for (final row in grid) [for (final tile in row) tile.toToken()],
+          for (final row in grid) [for (final tile in row) tile.toJson()],
         ],
-        if (solution != null)
-          'solution': [
-            for (final row in solution!) [for (final rot in row) rot],
+        if (easySolution != null)
+          'easySolution': [
+            for (final row in easySolution!) [for (final rot in row) rot],
+          ],
+        if (starSolution != null)
+          'starSolution': [
+            for (final row in starSolution!) [for (final rot in row) rot],
           ],
       };
+    }
+    return {
+      'schemaVersion': schemaVersion,
+      'id': id,
+      'revision': revision,
+      'animal': animal.name,
+      'rows': rows,
+      'cols': cols,
+      'tiles': [
+        for (final row in grid) [for (final tile in row) tile.toToken()],
+      ],
+      if (_legacySolution != null)
+        'solution': [
+          for (final row in _legacySolution) [for (final rot in row) rot],
+        ],
+    };
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -224,7 +309,9 @@ class LevelData {
           rows == other.rows &&
           cols == other.cols &&
           _gridEquals(grid, other.grid) &&
-          _solutionEquals(solution, other.solution);
+          _solutionEquals(easySolution, other.easySolution) &&
+          _solutionEquals(starSolution, other.starSolution) &&
+          _solutionEquals(_legacySolution, other._legacySolution);
 
   @override
   int get hashCode => Object.hash(
@@ -235,7 +322,15 @@ class LevelData {
         rows,
         cols,
         Object.hashAll(grid.expand((row) => row)),
-        solution == null ? null : Object.hashAll(solution!.expand((r) => r)),
+        easySolution == null
+            ? null
+            : Object.hashAll(easySolution!.expand((r) => r)),
+        starSolution == null
+            ? null
+            : Object.hashAll(starSolution!.expand((r) => r)),
+        _legacySolution == null
+            ? null
+            : Object.hashAll(_legacySolution.expand((r) => r)),
       );
 
   static bool _gridEquals(List<List<TileData>> a, List<List<TileData>> b) {

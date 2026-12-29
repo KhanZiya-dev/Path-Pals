@@ -9,6 +9,7 @@ abstract final class AppStrings {
   static const String playButton = 'Play';
   static const String shopButton = 'Shop';
   static const String friendsTitle = 'Friends';
+  static const String trophiesTitle = 'Trophies';
   static const String goButton = 'Go!';
   static const String levelsTitle = 'Levels';
   static const String settingsTitle = 'Settings';
@@ -54,9 +55,14 @@ abstract final class AppStrings {
   // Economy, levels & audio defaults
   static const int totalLevels = 60;
   static const int defaultCoins = 0;
-  static const int treasureKeyCost = 3;
-  static const int treasureRewardCoins = 20;
+  static const int masterBonusCoins = 500;
+  static const int hintCoinCost = 150;
+  static const int treasureKeyCost = 1;
+  static const int treasureRewardCoins = 150;
   static const double defaultVolume = 1.0;
+
+  /// PRD 3.8 free hints per level: 2 on levels 1..10, 3 on levels 11..60.
+  static int freeHintsForLevel(int levelId) => levelId <= 10 ? 2 : 3;
 
   // Encouraging win/fail/hint copy
   static const String winTitle = 'You did it!';
@@ -69,7 +75,6 @@ abstract final class AppStrings {
   static const String showHintButton = 'Show a hint';
   static const String undoTooltip = 'Undo';
   static const String hintTooltip = 'Hint';
-  static const String showSolutionLabel = 'Show solution';
   static const String milestoneBonusLabel = '+20 Bonus!';
 
   // Persistence keys (TRD 4.8 + Screens HTML extensions)
@@ -83,6 +88,11 @@ abstract final class AppStrings {
   static const String keyMusicOn = 'music_on';
   static const String keyVolume = 'volume';
   static const String keyLevelInProgress = 'level_in_progress';
+  static const String keyMasterRewardsClaimed = 'master_rewards_claimed';
+  static const String keyKeyLevelsClaimed = 'key_levels_claimed';
+  static const String keyUnlockedWorlds = 'unlocked_worlds';
+  static const String keyTrophies = 'trophies';
+  static const String keyHintsUsed = 'hints_used';
 
   // Asset paths
   static const String levelsAssetPath = 'assets/levels/levels.json';

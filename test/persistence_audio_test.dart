@@ -1,3 +1,4 @@
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_pals/core/constants/app_strings.dart';
 import 'package:path_pals/data/models/animal_type.dart';
 import 'package:path_pals/data/models/dress_up_item.dart';
+import 'package:path_pals/data/models/level_data.dart';
 import 'package:path_pals/data/models/progress.dart';
+import 'package:path_pals/data/models/tile_data.dart';
 import 'package:path_pals/data/repositories/progress_repository.dart';
 import 'package:path_pals/data/services/audio_service.dart';
 import 'package:path_pals/data/services/storage_service.dart';
@@ -32,6 +35,9 @@ class _RecordingSoundBackend implements SoundBackend {
     sfxPlayed.add(asset);
     sfxVolumes.add(volume);
   }
+
+  @override
+  Future<void> stopSfx(String asset) async {}
 
   @override
   Future<bool> startMusic(String asset, {double volume = 0.25}) async {
@@ -88,18 +94,16 @@ void main() {
       await container1.read(progressProvider.notifier).completeLevel(
             levelId: 1,
             starsEarned: 1,
-            coinsEarned: 5,
           );
       await container1.read(progressProvider.notifier).completeLevel(
             levelId: 2,
             starsEarned: 2,
-            coinsEarned: 10,
           );
       await container1.read(progressProvider.notifier).toggleSound(false);
       await container1.read(progressProvider.notifier).setVolume(0.45);
 
-      // Keys earned on each level completion (default 1 each -> 2 keys).
-      expect(container1.read(progressProvider).keys, 2);
+      // Normal levels 1 and 2 award 0 keys under PRD 3.9.
+      expect(container1.read(progressProvider).keys, 0);
 
       // Save mid-level progress (F16 & TRD 4.8).
       final repo1 = ProgressRepository(storage1);
@@ -114,10 +118,10 @@ void main() {
         ),
       );
 
-      // Verify exact TRD 4.8 keys + volume written to SharedPreferences (0 + 5 + 10 = 15).
+      // Verify exact TRD 4.8 keys + volume written to SharedPreferences (20 + 40 = 60).
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getInt(AppStrings.keyHighestUnlocked), 3);
-      expect(prefs.getInt(AppStrings.keyCoins), 15);
+      expect(prefs.getInt(AppStrings.keyCoins), 60);
       expect(prefs.getBool(AppStrings.keySoundOn), isFalse);
       expect(prefs.getBool(AppStrings.keyMusicOn), isTrue);
       expect(prefs.getDouble(AppStrings.keyVolume), closeTo(0.45, 0.001));
@@ -128,26 +132,32 @@ void main() {
       final overspend = await container1.read(progressProvider.notifier).spendCoins(100);
       expect(overspend, isFalse);
 
-      // Open treasure chest fails with 2 keys, succeeds once 3 keys exist.
+      // Open treasure chest fails with 0 keys, succeeds once L5 awards 1 key within 60s.
       expect(await container1.read(progressProvider.notifier).openTreasureChest(), isFalse);
       await container1.read(progressProvider.notifier).completeLevel(
             levelId: 3,
             starsEarned: 3,
-            coinsEarned: 15,
           );
-      expect(container1.read(progressProvider).keys, 3);
+      expect(container1.read(progressProvider).keys, 0);
+      await container1.read(progressProvider.notifier).completeLevel(
+            levelId: 5,
+            starsEarned: 3,
+            elapsedSeconds: 45,
+          );
+      expect(container1.read(progressProvider).keys, 1);
       expect(await container1.read(progressProvider.notifier).openTreasureChest(), isTrue);
       expect(container1.read(progressProvider).keys, 0);
-      expect(container1.read(progressProvider).coins, 50); // 15 + 15 + 20 chest
+      expect(container1.read(progressProvider).coins, 410); // 20 + 40 + 100 + 100 + 150 chest
 
       // Simulate cold app restart reading from storage.
       final storage2 = await StorageService.create();
       final repo2 = ProgressRepository(storage2);
       final reloaded = await repo2.loadProgress();
-      expect(reloaded.highestUnlocked, 4);
-      expect(reloaded.starsPerLevel, const {1: 1, 2: 2, 3: 3});
-      expect(reloaded.coins, 50);
+      expect(reloaded.highestUnlocked, 6);
+      expect(reloaded.starsPerLevel, const {1: 1, 2: 2, 3: 3, 5: 3});
+      expect(reloaded.coins, 410);
       expect(reloaded.keys, 0);
+      expect(reloaded.hasClaimedKeyLevel(5), isTrue);
       expect(reloaded.soundOn, isFalse);
       expect(reloaded.musicOn, isTrue);
       expect(reloaded.volume, closeTo(0.45, 0.001));
@@ -178,20 +188,20 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           storageServiceProvider.overrideWithValue(storage),
-          initialProgressProvider.overrideWithValue(Progress(coins: 350)),
+          initialProgressProvider.overrideWithValue(Progress(coins: 2500)),
         ],
       );
       addTearDown(container.dispose);
 
       final notifier = container.read(progressProvider.notifier);
-      final flower = DressUpItem.byName('Flower')!; // 80 head
-      final cap = DressUpItem.byName('Cap')!; // 150 head
-      final glasses = DressUpItem.byName('Glasses')!; // 90 face
-      final crown = DressUpItem.byName('Crown')!; // 300 head
+      final flower = DressUpItem.byName('Flower')!; // 100 head
+      final cap = DressUpItem.byName('Cap')!; // 1500 head
+      final glasses = DressUpItem.byName('Glasses')!; // 700 face
+      final crown = DressUpItem.byName('Crown')!; // 3000 head
 
       expect(await notifier.buyOrToggleOutfitItem(animal: AnimalType.monkey, item: flower), isTrue);
       expect(await notifier.buyOrToggleOutfitItem(animal: AnimalType.monkey, item: glasses), isTrue);
-      expect(container.read(progressProvider).coins, 180);
+      expect(container.read(progressProvider).coins, 1700);
       expect(
         container.read(progressProvider).outfitFor(AnimalType.monkey),
         containsAll(['Flower', 'Glasses']),
@@ -199,20 +209,20 @@ void main() {
 
       // Buying Cap replaces Flower on head slot while keeping Glasses.
       expect(await notifier.buyOrToggleOutfitItem(animal: AnimalType.monkey, item: cap), isTrue);
-      expect(container.read(progressProvider).coins, 30);
+      expect(container.read(progressProvider).coins, 200);
       expect(
         container.read(progressProvider).outfitFor(AnimalType.monkey),
         unorderedEquals(['Glasses', 'Cap']),
       );
 
-      // Crown costs 300 (> 30 remaining) -> returns false cleanly.
+      // Crown costs 3000 (> 200 remaining) -> returns false cleanly.
       expect(await notifier.buyOrToggleOutfitItem(animal: AnimalType.monkey, item: crown), isFalse);
-      expect(container.read(progressProvider).coins, 30);
+      expect(container.read(progressProvider).coins, 200);
 
       // Toggle off owned Cap cleanly without charging coins.
       expect(await notifier.buyOrToggleOutfitItem(animal: AnimalType.monkey, item: cap), isTrue);
       expect(container.read(progressProvider).outfitFor(AnimalType.monkey), ['Glasses']);
-      expect(container.read(progressProvider).coins, 30);
+      expect(container.read(progressProvider).coins, 200);
 
       // Verify persistence across reload.
       final reloaded = await ProgressRepository(storage).loadProgress();
@@ -263,7 +273,11 @@ void main() {
       );
       final saved = await repo.loadProgress();
       expect(saved.highestUnlocked, 15);
-      expect(saved.coins, 350);
+      // Level 10 was already passed without masterRewardsClaimed -> +500 once.
+      expect(saved.coins, 850);
+      expect(saved.masterRewardsClaimed, contains(10));
+      expect(saved.trophyForMaster(10), isNotNull);
+      expect((await repo.loadProgress()).coins, 850);
 
       // Simulate OS "Clear Data" wiping local storage completely.
       final prefs = await SharedPreferences.getInstance();
@@ -280,6 +294,51 @@ void main() {
       }
       expect(afterClear.soundOn, isTrue);
       expect(afterClear.musicOn, isTrue);
+    });
+
+    test('LevelInProgress clears only when level layout changed', () {
+      LevelData makeLevel({required int schemaVersion, required TileType mid}) {
+        return LevelData(
+          schemaVersion: schemaVersion,
+          id: 2,
+          animal: AnimalType.monkey,
+          rows: 1,
+          cols: 3,
+          grid: [
+            [
+              const TileData(type: TileType.start, rotation: 0),
+              TileData(type: mid, rotation: 0),
+              const TileData(type: TileType.goal, rotation: 3),
+            ],
+          ],
+        );
+      }
+
+      final v1Level = makeLevel(schemaVersion: 1, mid: TileType.straight);
+      final v2SameShape = makeLevel(schemaVersion: 2, mid: TileType.straight);
+      final v2Different = makeLevel(schemaVersion: 2, mid: TileType.corner);
+
+      // Legacy saved state without layoutHash stays for untouched v1 levels,
+      // and clears for migrated v2 levels.
+      const legacySaved = LevelInProgress(
+        levelId: 2,
+        rotations: [
+          [0, 1, 3],
+        ],
+      );
+      expect(legacySaved.matchesLevel(v1Level), isTrue);
+      expect(legacySaved.matchesLevel(v2SameShape), isFalse);
+
+      // Saved state with layoutHash keeps only matching layoutHash.
+      final hashedSaved = LevelInProgress(
+        levelId: 2,
+        layoutHash: v2SameShape.layoutHash,
+        rotations: const [
+          [0, 1, 3],
+        ],
+      );
+      expect(hashedSaved.matchesLevel(v2SameShape), isTrue);
+      expect(hashedSaved.matchesLevel(v2Different), isFalse);
     });
   });
 
@@ -341,6 +400,17 @@ void main() {
 
       await audio.dispose();
       expect(backend.disposed, isTrue);
+    });
+
+    test('SFX audio context uses AndroidAudioFocus.none so clicks never pause BGM', () {
+      expect(
+        AudioPlayersBackend.sfxAudioContext.android.audioFocus,
+        AndroidAudioFocus.none,
+      );
+      expect(
+        AudioPlayersBackend.bgmAudioContext.android.audioFocus,
+        AndroidAudioFocus.gain,
+      );
     });
   });
 }

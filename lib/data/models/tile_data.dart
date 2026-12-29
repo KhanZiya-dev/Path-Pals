@@ -62,12 +62,16 @@ class GridPos {
   String toString() => 'GridPos($row, $col)';
 }
 
-/// Tile types defined in TRD 4.4.
+/// Surface terrain for path tiles (TRD 4.4 v2.0).
+enum Terrain {
+  land,
+  water,
+}
+
+/// Tile types defined in TRD 4.4 (v2.0 — straight and corner path tiles only).
 enum TileType {
   straight,
   corner,
-  tJunction,
-  cross,
   empty,
   water,
   rock,
@@ -84,9 +88,40 @@ class TileData {
     int rotation = 0,
     this.locked = false,
     this.hasStar = false,
+    Terrain? terrain,
     bool? isWater,
   })  : rotation = ((rotation % 4) + 4) % 4,
-        isWater = isWater ?? (type == TileType.water);
+        terrain = terrain ??
+            ((isWater ?? (type == TileType.water))
+                ? Terrain.water
+                : Terrain.land);
+
+  /// Parses either a v2.0 JSON object (`{type, terrain, rotation, star, locked}`)
+  /// or a legacy v1.1 compact string token (e.g. `"corner:2*"`).
+  factory TileData.fromJson(dynamic raw) {
+    if (raw is Map<String, dynamic>) {
+      final rawType = (raw['type'] as String).trim();
+      final type = _parseTileType(rawType, raw.toString());
+      final rawTerrain = (raw['terrain'] as String?)?.trim().toLowerCase();
+      final terrain = (rawTerrain == 'water' || type == TileType.water)
+          ? Terrain.water
+          : Terrain.land;
+      final rotation = ((raw['rotation'] as int?) ?? 0) % 4;
+      final hasStar = (raw['star'] as bool?) ?? false;
+      final locked = (raw['locked'] as bool?) ?? false;
+      return TileData(
+        type: type,
+        terrain: terrain,
+        rotation: rotation,
+        hasStar: hasStar,
+        locked: locked,
+      );
+    }
+    if (raw is String) {
+      return TileData.fromToken(raw);
+    }
+    throw FormatException('Unsupported tile JSON entry: $raw');
+  }
 
   /// Parses compact level notation such as `"corner:2*"` or `"water_corner:1*!"`.
   factory TileData.fromToken(String raw) {
@@ -122,15 +157,17 @@ class TileData {
       rotation: ((rotation % 4) + 4) % 4,
       locked: isLocked,
       hasStar: hasStar,
-      isWater: isWater,
+      terrain: isWater ? Terrain.water : Terrain.land,
     );
   }
 
   final TileType type;
+  final Terrain terrain;
   final int rotation;
   final bool locked;
   final bool hasStar;
-  final bool isWater;
+
+  bool get isWater => terrain == Terrain.water;
 
   /// Base directional openings before rotation (Game Design 3.2 & TRD 4.6).
   /// `start:0` opens East and `goal:0` opens North to match TRD 4.5.
@@ -138,9 +175,6 @@ class TileData {
         TileType.straight => DirectionMask.north | DirectionMask.south,
         TileType.water => DirectionMask.north | DirectionMask.south,
         TileType.corner => DirectionMask.north | DirectionMask.east,
-        TileType.tJunction =>
-          DirectionMask.north | DirectionMask.east | DirectionMask.south,
-        TileType.cross => DirectionMask.all,
         TileType.start => DirectionMask.east,
         TileType.goal => DirectionMask.north,
         TileType.empty || TileType.rock || TileType.lion => DirectionMask.none,
@@ -163,9 +197,13 @@ class TileData {
     if (!isRotatable) return 1;
     return switch (type) {
       TileType.straight || TileType.water => 2,
-      TileType.cross => 1,
-      TileType.corner || TileType.tJunction => 4,
-      TileType.empty || TileType.rock || TileType.lion || TileType.start || TileType.goal => 1,
+      TileType.corner => 4,
+      TileType.empty ||
+      TileType.rock ||
+      TileType.lion ||
+      TileType.start ||
+      TileType.goal =>
+        1,
     };
   }
 
@@ -179,17 +217,37 @@ class TileData {
     int? rotation,
     bool? locked,
     bool? hasStar,
+    Terrain? terrain,
     bool? isWater,
   }) {
     final nextType = type ?? this.type;
+    final Terrain nextTerrain;
+    if (terrain != null) {
+      nextTerrain = terrain;
+    } else if (isWater != null) {
+      nextTerrain = isWater ? Terrain.water : Terrain.land;
+    } else if (nextType == TileType.water) {
+      nextTerrain = Terrain.water;
+    } else {
+      nextTerrain = this.terrain;
+    }
     return TileData(
       type: nextType,
       rotation: ((rotation ?? this.rotation) % 4 + 4) % 4,
       locked: locked ?? this.locked,
       hasStar: hasStar ?? this.hasStar,
-      isWater: isWater ?? (nextType == TileType.water ? true : this.isWater),
+      terrain: nextTerrain,
     );
   }
+
+  /// Emits TRD 4.5 v2.0 object JSON.
+  Map<String, dynamic> toJson() => {
+        'type': type.name,
+        'terrain': terrain.name,
+        'rotation': rotation,
+        'star': hasStar,
+        'locked': locked,
+      };
 
   String toToken() {
     final prefix = (isWater && type != TileType.water) ? 'water_' : '';
@@ -203,8 +261,6 @@ class TileData {
     return switch (normalized) {
       'straight' => TileType.straight,
       'corner' => TileType.corner,
-      'tjunction' || 't_junction' || 't' => TileType.tJunction,
-      'cross' => TileType.cross,
       'empty' => TileType.empty,
       'water' => TileType.water,
       'rock' => TileType.rock,
@@ -223,9 +279,9 @@ class TileData {
           rotation == other.rotation &&
           locked == other.locked &&
           hasStar == other.hasStar &&
-          isWater == other.isWater;
+          terrain == other.terrain;
 
   @override
   int get hashCode =>
-      Object.hash(type, rotation, locked, hasStar, isWater);
+      Object.hash(type, rotation, locked, hasStar, terrain);
 }

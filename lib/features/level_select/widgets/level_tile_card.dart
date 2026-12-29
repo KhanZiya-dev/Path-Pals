@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cartoon_button.dart';
+import '../../../core/widgets/trophy_icon.dart';
+import '../../../data/models/world_info.dart';
 import '../../../game/widgets/cartoon_props.dart';
 
-/// Oval winding-trail map node matching `Map.dc.html` using `lock.svg` and
-/// `star_full.svg`/`star_empty.svg`.
+/// Oval winding-trail map node matching `Map.dc.html` using `lock.svg`,
+/// `star_full.svg`/`star_empty.svg`, and flat Master badges on `10, 20..60`.
 class LevelTileCard extends StatefulWidget {
   const LevelTileCard({
     super.key,
@@ -16,6 +18,9 @@ class LevelTileCard extends StatefulWidget {
     required this.stars,
     required this.isCurrentNext,
     required this.onUnlockedTap,
+    this.isMaster = false,
+    this.masterTier,
+    this.onLockedTap,
   });
 
   final int levelId;
@@ -23,6 +28,9 @@ class LevelTileCard extends StatefulWidget {
   final int stars;
   final bool isCurrentNext;
   final VoidCallback onUnlockedTap;
+  final bool isMaster;
+  final TrophyTier? masterTier;
+  final VoidCallback? onLockedTap;
 
   @override
   State<LevelTileCard> createState() => _LevelTileCardState();
@@ -50,6 +58,9 @@ class _LevelTileCardState extends State<LevelTileCard>
   void _handleTap() {
     if (widget.unlocked) {
       widget.onUnlockedTap();
+    } else if (widget.onLockedTap != null) {
+      _shakeController.forward(from: 0);
+      widget.onLockedTap!();
     } else {
       _shakeController.forward(from: 0);
     }
@@ -121,6 +132,17 @@ class _LevelTileCardState extends State<LevelTileCard>
                   ),
                 ),
               ),
+              if (widget.isMaster)
+                Positioned(
+                  left: -10,
+                  top: -12,
+                  child: IgnorePointer(
+                    child: MasterNodeBadge(
+                      tier: widget.masterTier,
+                      size: 28,
+                    ),
+                  ),
+                ),
               if (!widget.unlocked)
                 const Positioned(
                   right: -10,

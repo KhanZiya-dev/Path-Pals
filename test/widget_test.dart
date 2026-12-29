@@ -114,7 +114,7 @@ void main() {
     );
     expect(find.text(AppStrings.worldChampionIsland), findsOneWidget);
 
-    // Tapping locked level 60 stays on Level Map (shake only).
+    // Tapping locked level 60 (in locked Champion Island) shows "Need X more stars" dialog.
     await tester.scrollUntilVisible(
       find.text('60'),
       400,
@@ -122,7 +122,16 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('60'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text('Need 103 more stars'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(AppStrings.goBackLabel));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(AppStrings.worldChampionIsland), findsOneWidget);
 
     // Scroll back up and tap unlocked level 1.

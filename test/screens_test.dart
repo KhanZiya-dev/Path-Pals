@@ -63,20 +63,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Tap an item to wear it.'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp('Party hat')), findsAtLeastNWidgets(1));
+    expect(find.bySemanticsLabel(RegExp('Flower')), findsAtLeastNWidgets(1));
 
-    // Scroll to Glasses (90) and buy it -> changes to "Take off" and coins 250 -> 160.
-    await tester.scrollUntilVisible(
-      find.text('90'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('90'));
+    // Scroll to Flower (100) and buy it with confirmation dialog -> coins 250 -> 150.
+    await tester.tap(find.text('100'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Buy for 100 coins?'), findsOneWidget);
+    await tester.tap(find.text('Yes'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Take off'), findsOneWidget);
     expect(
-      find.descendant(of: find.byType(CoinChip), matching: find.text('160')),
+      find.descendant(of: find.byType(CoinChip), matching: find.text('150')),
       findsOneWidget,
     );
 
@@ -126,7 +123,7 @@ void main() {
     expect(find.text(AppStrings.nameLeo), findsOneWidget);
   });
 
-  testWidgets('TreasureScreen exchanges 3 keys for +20 coins on 360x640 at 1.3x scale', (
+  testWidgets('TreasureScreen exchanges 1 key for +150 coins on 360x640 at 1.3x scale', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -142,7 +139,7 @@ void main() {
             audioServiceProvider.overrideWithValue(
               AudioService(backend: NoopSoundBackend()),
             ),
-            initialProgressProvider.overrideWithValue(Progress(keys: 3, coins: 10)),
+            initialProgressProvider.overrideWithValue(Progress(keys: 1, coins: 10)),
           ],
           child: const PathPalsApp(),
         ),
@@ -154,18 +151,37 @@ void main() {
     await pumpRouteTransition(tester);
 
     expect(find.text(AppStrings.treasureTitle), findsOneWidget);
-    expect(find.text('Use 3 keys to open!'), findsOneWidget);
+    expect(find.text('Use 1 key to open!'), findsOneWidget);
+    expect(find.text('+150'), findsOneWidget);
 
     await tester.tap(find.text(AppStrings.collectLabel));
-    await pumpRouteTransition(tester);
+    await tester.pump();
+    for (var i = 0; i < 42; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
-    // Returned to Home with 0 keys and 30 coins.
+    // Completed with 0 keys remaining -> shows only "Done" (no "Open another") and coin total 160.
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Open another'), findsNothing);
     expect(
       find.descendant(of: find.byType(KeyChip), matching: find.text('0')),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: find.byType(CoinChip), matching: find.text('30')),
+      find.descendant(of: find.byType(CoinChip), matching: find.text('160')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Done'));
+    await pumpRouteTransition(tester);
+
+    // Returned to Home with 0 keys and 160 coins.
+    expect(
+      find.descendant(of: find.byType(KeyChip), matching: find.text('0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(CoinChip), matching: find.text('160')),
       findsOneWidget,
     );
   });

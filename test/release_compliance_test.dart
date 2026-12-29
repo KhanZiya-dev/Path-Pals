@@ -58,6 +58,11 @@ void main() {
         'assets/audio/win_jingle.wav',
         'assets/audio/fail_boing.wav',
         'assets/audio/fail_splash.wav',
+        'assets/audio/key_unlock.wav',
+        'assets/audio/chest_shake.wav',
+        'assets/audio/lid_open.wav',
+        'assets/audio/coins.wav',
+        'assets/audio/trophy.wav',
         'assets/audio/bgm_loop.wav',
       ];
       for (final path in requiredAudio) {
@@ -69,13 +74,15 @@ void main() {
           .whereType<File>()
           .where((f) => f.path.endsWith('.svg'))
           .length;
-      expect(svgCount, 48);
+      expect(svgCount, 54);
 
       // Sum only APK-bundled assets (excludes unbundled source app_icon.png / Fredoka).
       const bundledDirs = [
         'assets/images/characters',
         'assets/images/items',
         'assets/images/tiles',
+        'assets/images/chest',
+        'assets/images/trophies',
         'assets/images/accessories/momo',
         'assets/images/accessories/finny',
         'assets/images/accessories/tilo',
